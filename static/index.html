@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bookmarks Sync</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<style>
+	:root {
+		color-scheme: light dark;
+
+		--bg: #F5F6F8;
+		--panel: #FFFFFF;
+		--ink: #1B1F27;
+		--ink-2: #666E7D;
+		--line: #DCE0E6;
+		--hover: #EEF0F3;
+        --mfooter: var(--ink-2);
+
+		--accent: #2F5FD0;
+		--accent-ink: #FFFFFF;
+
+		--add: #1B7A3D;
+		--del: #B3261E;
+		--warn: #8A5A00;
+
+		--sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+	}
+
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #14171C;
+			--panel: #1C2026;
+			--ink: #E7E9ED;
+			--ink-2: #9AA1AC;
+			--line: #2E333B;
+			--hover: #262A31;
+            --mfooter: var(--ink-2);
+
+			--accent: #6E93E8;
+			--accent-ink: #FFFFFF;
+
+			--add: #5FBE81;
+			--del: #F09088;
+			--warn: #E0B45C;
+		}
+	}
+
+	* { box-sizing: border-box; }
+
+	body {
+		margin: 0;
+		font-family: var(--sans);
+		font-size: 15px;
+		line-height: 1.5;
+		color: var(--ink);
+		background: var(--bg);
+	}
+
+	main {
+		max-width: 980px;
+		margin: 0 auto;
+		padding: 24px 20px 56px;
+	}
+
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+	.hidden { display: none !important; }
+
+	/* ---------- header ---------- */
+	.top-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 24px;
+	}
+	.brand { display: flex; align-items: center; gap: 10px; }
+	.brand img { width: 24px; height: 24px; flex: none; }
+	.brand h1 {
+		margin: 0;
+		font-size: 18px;
+		font-weight: 600;
+	}
+	.top-actions { display: flex; gap: 8px; }
+
+	/* ---------- buttons ---------- */
+	.btn {
+		font: inherit;
+		font-size: 14px;
+		font-weight: 500;
+		height: 36px;
+		padding: 0 14px;
+		border-radius: 6px;
+		border: 1px solid var(--line);
+		background: var(--panel);
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.btn:hover { background: var(--hover); }
+	.btn.solid { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+	.btn.solid:hover { opacity: 0.92; }
+	.btn.neutral { background: var(--ink-2); color: #FFFFFF; border-color: var(--ink-2); }
+	.btn.neutral:hover { opacity: 0.9; }
+	.btn:focus-visible,
+	.folder:focus-visible,
+	a.bookmark:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+	.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+	.btn.primary:hover { opacity: 0.92; }
+	.btn.danger { background: var(--del); color: #FFFFFF; border-color: var(--del); }
+	.btn.danger:hover { opacity: 0.92; }
+	.btn.link { border: 0; background: none; color: var(--accent); padding: 0; height: auto; font-weight: 500; }
+	.btn.link:hover { text-decoration: underline; }
+
+	h2 {
+		margin: 0 0 4px;
+		font-size: 16px;
+		font-weight: 600;
+	}
+
+	/* ---------- status ---------- */
+	#section-status { margin-bottom: 24px; }
+	.status-row {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--panel);
+		overflow: hidden;
+	}
+	.stat { padding: 14px 16px; border-left: 1px solid var(--line); }
+	.stat:first-child { border-left: 0; }
+	.stat-label { font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; color: var(--ink-2); }
+	.stat-num { font-size: 26px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+	.stat-time { font-size: 13px; color: var(--ink-2); }
+	.stat-warn { font-size: 12.5px; font-weight: 600; color: var(--warn); margin-top: 4px; }
+
+	@media (max-width: 640px) {
+		.status-row { grid-template-columns: 1fr; }
+		.stat { border-left: 0; border-top: 1px solid var(--line); }
+		.stat:first-child { border-top: 0; }
+	}
+
+	/* ---------- layout ---------- */
+	.layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 300px;
+		gap: 20px;
+		align-items: start;
+	}
+	.col-side > section + section { margin-top: 24px; }
+	@media (max-width: 860px) {
+		.layout { grid-template-columns: minmax(0, 1fr); }
+		.col-side { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+	}
+	@media (max-width: 560px) {
+		.col-side { grid-template-columns: 1fr; }
+	}
+
+	/* ---------- panel ---------- */
+	.panel {
+		background: var(--panel);
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		padding: 16px;
+	}
+	.panel-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 12px;
+	}
+	.meta { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+	.search-input {
+		width: 100%;
+		height: 36px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: var(--bg);
+		color: var(--ink);
+		font: inherit;
+		outline: none;
+		margin-bottom: 12px;
+	}
+	.search-input:focus { border-color: var(--accent); }
+
+	.tree ul { list-style: none; margin: 0; padding: 0; }
+	.tree ul ul { margin-left: 18px; padding-left: 10px; border-left: 1px solid var(--line); }
+	.folder {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		width: 100%;
+		padding: 5px 6px;
+		border: 0;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--ink);
+		font: inherit;
+		font-weight: 600;
+		text-align: left;
+		cursor: pointer;
+	}
+	.folder:hover { background: var(--hover); }
+	.folder .caret { flex: none; width: 10px; font-size: 11px; color: var(--ink-2); transform: rotate(0deg); transition: transform 0.1s linear; }
+	.folder.open .caret { transform: rotate(90deg); }
+	.folder .f-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.folder .f-count { margin-left: auto; font-weight: 400; font-size: 12.5px; color: var(--ink-2); }
+	.folder + ul { display: none; }
+	.folder.open + ul { display: block; }
+
+	.bookmark {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		min-width: 0;
+		padding: 5px 6px;
+		border-radius: 5px;
+		color: inherit;
+		text-decoration: none;
+	}
+	a.bookmark:hover { background: var(--hover); }
+	a.bookmark:hover .b-title { color: var(--accent); text-decoration: underline; }
+	.bookmark::before { content: "•"; color: var(--ink-2); flex: none; }
+	.b-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.b-sub { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--ink-2); }
+	.empty { color: var(--ink-2); padding: 12px 4px; }
+
+	/* ---------- history ---------- */
+	.hint { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+	table { width: 100%; border-collapse: collapse; }
+	th { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--ink-2); padding: 5px 4px; border-bottom: 1px solid var(--line); }
+	td { padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+	tr:last-child td { border-bottom: 0; }
+	td.act { text-align: right; white-space: nowrap; }
+	td.empty { padding: 12px 4px; }
+	.chg { font-variant-numeric: tabular-nums; white-space: nowrap; }
+	.chg .plus { color: var(--add); font-weight: 600; }
+	.chg .minus { color: var(--del); font-weight: 600; margin-left: 8px; }
+	.chg .none { color: var(--ink-2); }
+
+	/* ---------- maintenance ---------- */
+	.maint-actions { display: flex; flex-direction: column; gap: 8px; }
+
+	/* ---------- gate (sign-in / change password) ---------- */
+	.gate {
+		position: fixed;
+		inset: 0;
+		z-index: 1000;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 16px;
+		background: rgba(0, 0, 0, 0.35);
+	}
+	.dialog {
+		width: 100%;
+		max-width: 360px;
+		padding: 24px;
+		background: var(--panel);
+		border: 1px solid var(--line);
+		border-radius: 8px;
+	}
+	.dialog img { width: 24px; height: 24px; margin-bottom: 10px; }
+	.dialog h3 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+	.dialog .note { margin: 0 0 16px; font-size: 13.5px; color: var(--ink-2); }
+	.field { margin-bottom: 12px; }
+	.field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+	.field input {
+		width: 100%;
+		height: 36px;
+		padding: 0 12px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: var(--bg);
+		color: var(--ink);
+		font: inherit;
+		outline: none;
+	}
+	.field input:focus { border-color: var(--accent); }
+	.dialog .error { min-height: 18px; margin: 2px 0 10px; font-size: 13px; font-weight: 600; color: var(--del); }
+	.dialog .buttons { display: flex; gap: 8px; }
+	.dialog .buttons .primary { flex: 1; }
+
+	.modal-msg { margin: 0 0 18px; font-size: 14px; color: var(--ink); white-space: pre-line; }
+
+	/* ---------- toast ---------- */
+	.toast {
+		position: fixed;
+		bottom: 20px;
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 2000;
+		padding: 10px 16px;
+		border-radius: 6px;
+		background: var(--ink);
+		color: var(--bg);
+		font-size: 13.5px;
+		font-weight: 500;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.15s linear;
+	}
+	.toast.show { opacity: 1; }
+	.toast.error { background: var(--del); color: #fff; }
+
+	@media (max-width: 560px) {
+		main { padding: 16px 14px 40px; }
+		.b-sub { display: none; }
+		.top-row { flex-wrap: wrap; }
+		.top-actions { width: 100%; }
+		.top-actions .btn { flex: 1; }
+	}
+
+	.footer {
+		position: fixed;
+		bottom: 0;
+		left: 0;
+		width: 100%;
+		text-align: center;
+		height: 24px;
+		font-size: 12px;
+		font-weight: 300;
+		color: var(--mfooter);
+		opacity: 0.9;
+	}
+	.footer strong {
+		font-weight: 600;
+	}
+</style>
+</head>
+<body>
+
+<main>
+
+<header class="top-row">
+	<div class="brand">
+		<img src="/static/favicon.svg" alt="">
+		<h1>Bookmarks Sync</h1>
+	</div>
+	<div class="top-actions">
+		<button id="btn-change-password" class="btn solid hidden" type="button">Change password</button>
+		<button id="btn-logout" class="btn neutral hidden" type="button">Sign out</button>
+	</div>
+</header>
+
+<section id="section-status" class="hidden" aria-label="Sync status">
+	<div class="status-row" id="status-row"></div>
+</section>
+
+<div class="layout">
+
+	<div class="col-main">
+		<section id="section-bookmarks" class="panel hidden">
+			<div class="panel-head">
+				<h2>Bookmarks</h2>
+				<span class="meta" id="tree-meta"></span>
+			</div>
+			<input type="search" id="search-input" class="search-input" placeholder="Search by title or URL" aria-label="Search bookmarks" autocomplete="off">
+			<div class="tree" id="tree"></div>
+		</section>
+	</div>
+
+	<div class="col-side">
+		<section id="section-history" class="panel hidden">
+			<h2>Versions</h2>
+			<p class="hint">Saved after every change. Restoring makes both clients match it.</p>
+			<table>
+				<thead>
+					<tr>
+						<th>Saved</th>
+						<th>Changes</th>
+						<th><span class="sr-only">Action</span></th>
+					</tr>
+				</thead>
+				<tbody id="history-body"></tbody>
+			</table>
+		</section>
+
+		<section id="section-maint" class="panel hidden">
+			<h2>Maintenance</h2>
+			<p class="hint">Resetting keeps bookmarks on the server. That client's next sync only adds, never deletes.</p>
+			<div class="maint-actions">
+				<button id="btn-reset-chrome" class="btn danger" type="button">Reset Slot 1 snapshot</button>
+				<button id="btn-reset-edge" class="btn danger" type="button">Reset Slot 2 snapshot</button>
+			</div>
+		</section>
+	</div>
+
+</div>
+
+</main>
+
+<div class="footer">
+	<span><strong>Bookmars</strong> Sync, &copy; 2boom, 2026.</span>
+</div>
+
+<div id="login-modal" class="gate hidden">
+	<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
+		<img src="/static/favicon.svg" alt="">
+		<h3 id="login-title">Sign in</h3>
+		<p class="note hidden" id="login-note"></p>
+		<div class="field" id="login-password-row">
+			<label for="login-password">Password</label>
+			<input type="password" id="login-password" autocomplete="current-password">
+		</div>
+		<div class="field hidden" id="login-old-row">
+			<label for="login-old">Current password</label>
+			<input type="password" id="login-old" autocomplete="current-password">
+		</div>
+		<div class="field hidden" id="login-new-row">
+			<label for="login-new">New password (at least 12 characters)</label>
+			<input type="password" id="login-new" autocomplete="new-password">
+		</div>
+		<div class="field hidden" id="login-new2-row">
+			<label for="login-new2">Repeat new password</label>
+			<input type="password" id="login-new2" autocomplete="new-password">
+		</div>
+		<div class="error" id="login-error" role="alert"></div>
+		<div class="buttons">
+			<button id="login-submit" class="btn primary" type="button">Sign in</button>
+			<button id="login-cancel" class="btn hidden" type="button">Cancel</button>
+		</div>
+	</div>
+</div>
+
+<div id="confirm-modal" class="gate hidden">
+	<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+		<h3 id="confirm-title">Confirm</h3>
+		<p class="modal-msg" id="confirm-msg"></p>
+		<div class="buttons">
+			<button id="confirm-ok" class="btn primary" type="button">OK</button>
+			<button id="confirm-cancel" class="btn" type="button">Cancel</button>
+		</div>
+	</div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+	"use strict";
+
+	var STORAGE_KEY = "bm_password";
+	var ROOT_NAMES = {
+		bookmark_bar: "Bookmarks bar",
+		other: "Other bookmarks",
+		mobile: "Mobile bookmarks"
+	};
+	var CLIENT_LABELS = { chrome: "Slot 1", edge: "Slot 2" };
+	var SEARCH_LIMIT = 300;
+
+	var POLL_INTERVAL_MS = 60000;
+
+	var state = {
+		password: null,
+		tree: null,
+		mustChange: false,
+		loginMode: "login",
+		pollTimer: null,
+		lastUpdated: { canonical: null, chrome: null, edge: null }
+	};
+
+	var el = {
+		btnLogout: document.getElementById("btn-logout"),
+		btnChangePassword: document.getElementById("btn-change-password"),
+		loginModal: document.getElementById("login-modal"),
+		loginTitle: document.getElementById("login-title"),
+		loginNote: document.getElementById("login-note"),
+		loginPassword: document.getElementById("login-password"),
+		loginPasswordRow: document.getElementById("login-password-row"),
+		loginOld: document.getElementById("login-old"),
+		loginOldRow: document.getElementById("login-old-row"),
+		loginNew: document.getElementById("login-new"),
+		loginNewRow: document.getElementById("login-new-row"),
+		loginNew2: document.getElementById("login-new2"),
+		loginNew2Row: document.getElementById("login-new2-row"),
+		loginSubmit: document.getElementById("login-submit"),
+		loginCancel: document.getElementById("login-cancel"),
+		loginError: document.getElementById("login-error"),
+		statusRow: document.getElementById("status-row"),
+		tree: document.getElementById("tree"),
+		treeMeta: document.getElementById("tree-meta"),
+		searchInput: document.getElementById("search-input"),
+		historyBody: document.getElementById("history-body"),
+		btnResetChrome: document.getElementById("btn-reset-chrome"),
+		btnResetEdge: document.getElementById("btn-reset-edge"),
+		confirmModal: document.getElementById("confirm-modal"),
+		confirmTitle: document.getElementById("confirm-title"),
+		confirmMsg: document.getElementById("confirm-msg"),
+		confirmOk: document.getElementById("confirm-ok"),
+		confirmCancel: document.getElementById("confirm-cancel"),
+		toast: document.getElementById("toast")
+	};
+
+	var sections = ["section-status", "section-bookmarks", "section-history", "section-maint"];
+
+	function mk(tag, cls, text) {
+		var n = document.createElement(tag);
+		if (cls) n.className = cls;
+		if (text !== undefined) n.textContent = text;
+		return n;
+	}
+
+	var toastTimer = null;
+	function showToast(message, isError) {
+		el.toast.textContent = message;
+		el.toast.classList.toggle("error", !!isError);
+		el.toast.classList.add("show");
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(function () { el.toast.classList.remove("show"); }, 3000);
+	}
+
+	function askConfirm(title, message, okLabel) {
+		return new Promise(function (resolve) {
+			el.confirmTitle.textContent = title;
+			el.confirmMsg.textContent = message;
+			el.confirmOk.textContent = okLabel || "OK";
+			el.confirmModal.classList.remove("hidden");
+			el.confirmOk.focus();
+			function cleanup(result) {
+				el.confirmModal.classList.add("hidden");
+				el.confirmOk.removeEventListener("click", onOk);
+				el.confirmCancel.removeEventListener("click", onCancel);
+				document.removeEventListener("keydown", onKey);
+				resolve(result);
+			}
+			function onOk() { cleanup(true); }
+			function onCancel() { cleanup(false); }
+			function onKey(e) {
+				if (e.key === "Escape") cleanup(false);
+				else if (e.key === "Enter") cleanup(true);
+			}
+			el.confirmOk.addEventListener("click", onOk);
+			el.confirmCancel.addEventListener("click", onCancel);
+			document.addEventListener("keydown", onKey);
+		});
+	}
+
+	function showSections(show) {
+		sections.forEach(function (id) {
+			document.getElementById(id).classList.toggle("hidden", !show);
+		});
+		el.btnLogout.classList.toggle("hidden", !show);
+		el.btnChangePassword.classList.toggle("hidden", !show);
+	}
+
+	function setError(target, message) { target.textContent = message || ""; }
+
+	function api(path, options) {
+		options = options || {};
+		var headers = options.headers || {};
+		if (state.password && !options.noAuth) headers["Authorization"] = "Bearer " + state.password;
+		if (options.body !== undefined && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+		return fetch(path, {
+			method: options.method || "GET",
+			headers: headers,
+			body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+		}).then(function (response) {
+			return response.json().catch(function () { return {}; }).then(function (data) {
+				return { status: response.status, data: data };
+			});
+		});
+	}
+
+	function errorText(code) {
+		var map = {
+			400: "Bad request", 401: "Invalid password", 403: "Password change required",
+			404: "Not found", 405: "Method not allowed", 409: "Sync conflict",
+			413: "Payload too large", 429: "Too many attempts, try again later", 500: "Internal server error"
+		};
+		return map[code] || ("Error " + code);
+	}
+
+	/* ---------- sign-in / change password ---------- */
+
+	function hideLogin() { el.loginModal.classList.add("hidden"); setError(el.loginError, ""); }
+
+	function showLogin(mode) {
+		state.loginMode = mode;
+		el.loginModal.classList.remove("hidden");
+		setError(el.loginError, "");
+		if (mode === "change") {
+			el.loginTitle.textContent = "Choose a new password";
+			el.loginNote.textContent = state.mustChange
+				? "This is the initial password. Replace it before syncing can start."
+				: "Client apps will need the new password too.";
+			el.loginNote.classList.remove("hidden");
+			el.loginSubmit.textContent = "Save password";
+			el.loginCancel.classList.toggle("hidden", state.mustChange);
+			el.loginPasswordRow.classList.add("hidden");
+			el.loginOldRow.classList.remove("hidden");
+			el.loginNewRow.classList.remove("hidden");
+			el.loginNew2Row.classList.remove("hidden");
+			el.loginOld.value = state.password || "";
+			el.loginNew.value = "";
+			el.loginNew2.value = "";
+			el.loginOld.focus();
+		} else {
+			el.loginTitle.textContent = "Sign in";
+			el.loginNote.classList.add("hidden");
+			el.loginSubmit.textContent = "Sign in";
+			el.loginCancel.classList.add("hidden");
+			el.loginPasswordRow.classList.remove("hidden");
+			el.loginOldRow.classList.add("hidden");
+			el.loginNewRow.classList.add("hidden");
+			el.loginNew2Row.classList.add("hidden");
+			el.loginPassword.value = "";
+			el.loginPassword.focus();
+		}
+	}
+
+	function openChangePasswordModal() {
+		state.mustChange = false;
+		showLogin("change");
+		el.loginOld.value = "";
+		el.loginNew.value = "";
+		el.loginNew2.value = "";
+		el.loginOld.focus();
+	}
+
+	function clearPasswordAndShowLogin() {
+		state.password = null;
+		stopPolling();
+		try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) {}
+		showSections(false);
+		showLogin("login");
+	}
+
+	function handleAuthFailure(response) {
+		if (response.status === 401) { clearPasswordAndShowLogin(); return true; }
+		if (response.status === 403 && response.data && response.data.error === "password_change_required") {
+			state.mustChange = true;
+			showSections(false);
+			showLogin("change");
+			return true;
+		}
+		return false;
+	}
+
+	function submitLogin() {
+		var mode = state.loginMode;
+		if (mode === "login") {
+			var password = el.loginPassword.value;
+			if (!password) { setError(el.loginError, "Enter your password"); return; }
+			state.password = password;
+			api("/auth/status").then(function (response) {
+				if (response.status === 200) {
+					try { sessionStorage.setItem(STORAGE_KEY, password); } catch (e) {}
+					if (response.data.must_change) {
+						state.mustChange = true;
+						showLogin("change");
+					} else {
+						state.mustChange = false;
+						hideLogin();
+						loadAll();
+					}
+				} else if (response.status === 401) {
+					state.password = null;
+					setError(el.loginError, "Invalid password");
+				} else {
+					setError(el.loginError, errorText(response.status));
+				}
+			});
+		} else {
+			var oldPw = el.loginOld.value, newPw = el.loginNew.value, newPw2 = el.loginNew2.value;
+			if (!oldPw || !newPw || !newPw2) { setError(el.loginError, "Fill in all fields"); return; }
+			if (newPw !== newPw2) { setError(el.loginError, "The new passwords do not match"); return; }
+			if (newPw.length < 12) { setError(el.loginError, "The new password needs at least 12 characters"); return; }
+			if (newPw === "admin") { setError(el.loginError, "The new password cannot be \u201cadmin\u201d"); return; }
+			if (newPw === oldPw) { setError(el.loginError, "The new password must differ from the current one"); return; }
+			api("/auth/change", { method: "POST", body: { old: oldPw, new: newPw } }).then(function (response) {
+				if (response.status === 200) {
+					state.password = newPw;
+					try { sessionStorage.setItem(STORAGE_KEY, newPw); } catch (e) {}
+					state.mustChange = false;
+					hideLogin();
+					showToast("Password changed");
+					loadAll();
+				} else if (response.status === 401) {
+					setError(el.loginError, "The current password is wrong");
+				} else if (response.status === 429) {
+					setError(el.loginError, "Too many attempts, try again later");
+				} else {
+					setError(el.loginError, errorText(response.status));
+				}
+			});
+		}
+	}
+
+	/* ---------- time helpers ---------- */
+
+	function formatTime(iso) {
+		if (!iso) return "never";
+		var d = new Date(iso);
+		return isNaN(d.getTime()) ? iso : d.toLocaleString();
+	}
+
+	function formatShort(iso) {
+		if (!iso) return "\u2014";
+		var d = new Date(iso);
+		return isNaN(d.getTime()) ? iso : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+	}
+
+	function relTime(iso) {
+		var d = new Date(iso);
+		if (isNaN(d.getTime())) return iso;
+		var sec = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
+		if (sec < 45) return "just now";
+		var min = Math.round(sec / 60);
+		if (min < 60) return min + " min ago";
+		var h = Math.round(min / 60);
+		if (h < 24) return h + " h ago";
+		return Math.round(h / 24) + " d ago";
+	}
+
+	function isStale(iso) {
+		if (!iso) return false;
+		var d = new Date(iso);
+		return !isNaN(d.getTime()) && (Date.now() - d.getTime()) > 24 * 3600 * 1000;
+	}
+
+	function fmtNum(n) { return (Number(n) || 0).toLocaleString(); }
+
+	/* ---------- status ---------- */
+
+	function renderStatus(data) {
+		el.statusRow.textContent = "";
+		var stats = [
+			{ key: "chrome", d: data.chrome, browser: true },
+			{ key: "merged", label: "Merged", d: data.canonical, browser: false },
+			{ key: "edge", d: data.edge, browser: true }
+		];
+		stats.forEach(function (s) {
+			var box = mk("div", "stat");
+			box.appendChild(mk("div", "stat-label", s.label || CLIENT_LABELS[s.key]));
+			box.appendChild(mk("div", "stat-num", fmtNum(s.d.count)));
+			var label;
+			if (!s.d.updated_at) {
+				label = s.browser ? "Never synced" : "No changes yet";
+			} else {
+				label = (s.browser ? "Last synced " : "Updated ") + relTime(s.d.updated_at);
+			}
+			var time = mk("div", "stat-time", label);
+			if (s.d.updated_at) time.title = formatTime(s.d.updated_at);
+			box.appendChild(time);
+			if (s.browser && isStale(s.d.updated_at)) {
+				box.appendChild(mk("div", "stat-warn", "No sync for over a day"));
+			}
+			el.statusRow.appendChild(box);
+		});
+	}
+
+	/* ---------- bookmark tree ---------- */
+
+	function safeHttp(url) {
+		return typeof url === "string" && (url.indexOf("http://") === 0 || url.indexOf("https://") === 0);
+	}
+
+	function hostOf(url) {
+		if (!safeHttp(url)) return "";
+		try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return ""; }
+	}
+
+	function makeBookmarkRow(node, sub) {
+		var link = safeHttp(node.url);
+		var row = document.createElement(link ? "a" : "span");
+		row.className = "bookmark";
+		if (link) { row.href = node.url; row.target = "_blank"; row.rel = "noopener noreferrer"; }
+		if (typeof node.url === "string") row.title = node.url;
+		row.appendChild(mk("span", "b-title", node.title || node.url || "Untitled"));
+		var s = sub !== undefined ? sub : hostOf(node.url);
+		if (s) row.appendChild(mk("span", "b-sub", s));
+		return row;
+	}
+
+	function countLinks(node) {
+		if (!node.children) return 1;
+		var n = 0;
+		node.children.forEach(function (c) { n += countLinks(c); });
+		return n;
+	}
+
+	function folderName(node, depth) {
+		if (depth === 0 && ROOT_NAMES[node.title]) return ROOT_NAMES[node.title];
+		return node.title || "Untitled folder";
+	}
+
+	function buildTree(nodes, depth) {
+		var ul = document.createElement("ul");
+		nodes.forEach(function (node) { ul.appendChild(buildNode(node, depth)); });
+		return ul;
+	}
+
+	function buildNode(node, depth) {
+		var li = document.createElement("li");
+		if (node.children) {
+			var folder = mk("button", "folder");
+			folder.type = "button";
+			var open = false;
+			folder.setAttribute("aria-expanded", "false");
+			folder.appendChild(mk("span", "caret", "\u25B8"));
+			folder.appendChild(mk("span", "f-title", folderName(node, depth)));
+			folder.appendChild(mk("span", "f-count", String(countLinks(node))));
+			folder.addEventListener("click", function () {
+				var now = folder.classList.toggle("open");
+				folder.setAttribute("aria-expanded", now ? "true" : "false");
+			});
+			li.appendChild(folder);
+			li.appendChild(buildTree(node.children, depth + 1));
+		} else {
+			li.appendChild(makeBookmarkRow(node));
+		}
+		return li;
+	}
+
+	function plural(n, one, many) { return fmtNum(n) + " " + (n === 1 ? one : many); }
+
+	function renderTree(tree) {
+		el.tree.textContent = "";
+		if (!tree || tree.length === 0) {
+			el.treeMeta.textContent = "";
+			el.tree.appendChild(mk("div", "empty", "No bookmarks yet. Sync a client to fill this list."));
+			return;
+		}
+		var total = 0;
+		tree.forEach(function (n) { total += countLinks(n); });
+		el.treeMeta.textContent = plural(total, "bookmark", "bookmarks");
+		el.tree.appendChild(buildTree(tree, 0));
+	}
+
+	function walkBookmarks(nodes, callback, ancestors) {
+		nodes.forEach(function (node) {
+			if (node.children) walkBookmarks(node.children, callback, ancestors.concat([node]));
+			else callback(node, ancestors);
+		});
+	}
+
+	function applySearch(query) {
+		var q = (query || "").toLocaleLowerCase();
+		if (!q) { renderTree(state.tree); return; }
+		var matched = [];
+		walkBookmarks(state.tree || [], function (node, ancestors) {
+			var title = (node.title || "").toLocaleLowerCase();
+			var url = (node.url || "").toLocaleLowerCase();
+			if (title.indexOf(q) !== -1 || url.indexOf(q) !== -1) matched.push({ node: node, ancestors: ancestors });
+		}, []);
+
+		el.tree.textContent = "";
+		if (matched.length === 0) {
+			el.treeMeta.textContent = "No matches";
+			el.tree.appendChild(mk("div", "empty", "Nothing matches \u201c" + query + "\u201d."));
+			return;
+		}
+		el.treeMeta.textContent = matched.length > SEARCH_LIMIT
+			? "Showing " + SEARCH_LIMIT + " of " + fmtNum(matched.length)
+			: plural(matched.length, "match", "matches");
+
+		var ul = document.createElement("ul");
+		matched.slice(0, SEARCH_LIMIT).forEach(function (item) {
+			var path = item.ancestors.map(function (a, i) { return folderName(a, i); }).join(" / ");
+			var li = document.createElement("li");
+			li.appendChild(makeBookmarkRow(item.node, path));
+			ul.appendChild(li);
+		});
+		el.tree.appendChild(ul);
+	}
+
+	/* ---------- history ---------- */
+
+	function changesCell(row) {
+		var td = mk("td");
+		var wrap = mk("span", "chg");
+		if (row.added === null && row.removed === null) {
+			wrap.appendChild(mk("span", "none", "\u2014"));
+		} else {
+			wrap.appendChild(mk("span", "plus", "+" + (row.added || 0)));
+			wrap.appendChild(mk("span", "minus", "\u2212" + (row.removed || 0)));
+		}
+		td.appendChild(wrap);
+		return td;
+	}
+
+	function renderHistory(rows) {
+		el.historyBody.textContent = "";
+		if (!rows || rows.length === 0) {
+			var tr = document.createElement("tr");
+			var td = mk("td", "empty", "No versions yet.");
+			td.colSpan = 3;
+			tr.appendChild(td);
+			el.historyBody.appendChild(tr);
+			return;
+		}
+		rows.forEach(function (row) {
+			var tr = document.createElement("tr");
+			var tdDate = mk("td", "", formatShort(row.created_at));
+			tdDate.title = formatTime(row.created_at);
+
+			var tdAction = mk("td", "act");
+			var btn = mk("button", "btn link", "Restore");
+			btn.type = "button";
+			btn.addEventListener("click", function () {
+				askConfirm(
+					"Restore this version?",
+					"Slots will add and remove bookmarks to match it.",
+					"Restore"
+				).then(function (ok) {
+					if (!ok) return;
+					api("/rollback/" + row.id, { method: "POST" }).then(function (response) {
+						if (handleAuthFailure(response)) return;
+						if (response.status === 200) { showToast("Version restored"); loadAll(); }
+						else showToast(errorText(response.status), true);
+					});
+				});
+			});
+			tdAction.appendChild(btn);
+
+			tr.appendChild(tdDate);
+			tr.appendChild(changesCell(row));
+			tr.appendChild(tdAction);
+			el.historyBody.appendChild(tr);
+		});
+	}
+
+	/* ---------- loading ---------- */
+
+	function loadStatus() {
+		return api("/status").then(function (response) {
+			if (handleAuthFailure(response)) return;
+			if (response.status === 200) {
+				state.lastUpdated = {
+					canonical: response.data.canonical.updated_at,
+					chrome: response.data.chrome.updated_at,
+					edge: response.data.edge.updated_at
+				};
+				renderStatus(response.data);
+			}
+		});
+	}
+
+	function statusChanged(data) {
+		return data.canonical.updated_at !== state.lastUpdated.canonical
+			|| data.chrome.updated_at !== state.lastUpdated.chrome
+			|| data.edge.updated_at !== state.lastUpdated.edge;
+	}
+
+	function pollStatus() {
+		if (!state.password) return;
+		api("/status").then(function (response) {
+			if (handleAuthFailure(response)) return;
+			if (response.status !== 200) return;
+			if (statusChanged(response.data)) {
+				state.lastUpdated = {
+					canonical: response.data.canonical.updated_at,
+					chrome: response.data.chrome.updated_at,
+					edge: response.data.edge.updated_at
+				};
+				renderStatus(response.data);
+				loadTree();
+				loadHistory();
+			}
+		});
+	}
+
+	function startPolling() {
+		stopPolling();
+		state.pollTimer = setInterval(pollStatus, POLL_INTERVAL_MS);
+	}
+
+	function stopPolling() {
+		if (state.pollTimer) {
+			clearInterval(state.pollTimer);
+			state.pollTimer = null;
+		}
+	}
+
+	function loadTree() {
+		return api("/bookmarks").then(function (response) {
+			if (handleAuthFailure(response)) return;
+			if (response.status === 200) { state.tree = response.data; applySearch(el.searchInput.value); }
+		});
+	}
+
+	function loadHistory() {
+		return api("/history").then(function (response) {
+			if (handleAuthFailure(response)) return;
+			if (response.status === 200) renderHistory(response.data);
+		});
+	}
+
+	function loadAll() {
+		showSections(true);
+		el.searchInput.value = "";
+		loadStatus();
+		loadTree();
+		loadHistory();
+		startPolling();
+	}
+
+	function resetBrowser(browser) {
+		var label = CLIENT_LABELS[browser];
+		askConfirm(
+			"Reset " + label + " snapshot?",
+			"Bookmarks on the server will remain.",
+			"Reset"
+		).then(function (ok) {
+			if (!ok) return;
+			api("/reset/" + browser, { method: "POST" }).then(function (response) {
+				if (handleAuthFailure(response)) return;
+				if (response.status === 200) { showToast(label + " snapshot reset"); loadStatus(); }
+				else showToast(errorText(response.status), true);
+			});
+		});
+	}
+
+	/* ---------- events ---------- */
+
+	el.loginSubmit.addEventListener("click", submitLogin);
+	el.loginCancel.addEventListener("click", hideLogin);
+	[el.loginPassword, el.loginOld, el.loginNew, el.loginNew2].forEach(function (input) {
+		input.addEventListener("keydown", function (e) { if (e.key === "Enter") submitLogin(); });
+	});
+	document.addEventListener("keydown", function (e) {
+		if (e.key === "Escape" && !el.loginModal.classList.contains("hidden") && state.loginMode === "change" && !state.mustChange) hideLogin();
+	});
+	el.btnLogout.addEventListener("click", clearPasswordAndShowLogin);
+	el.btnChangePassword.addEventListener("click", openChangePasswordModal);
+	el.searchInput.addEventListener("input", function () { applySearch(el.searchInput.value); });
+	el.btnResetChrome.addEventListener("click", function () { resetBrowser("chrome"); });
+	el.btnResetEdge.addEventListener("click", function () { resetBrowser("edge"); });
+
+	function init() {
+		var saved = null;
+		try { saved = sessionStorage.getItem(STORAGE_KEY); } catch (e) {}
+		if (saved) {
+			state.password = saved;
+			api("/auth/status").then(function (response) {
+				if (response.status === 200) {
+					if (response.data.must_change) { state.mustChange = true; showLogin("change"); }
+					else { hideLogin(); loadAll(); }
+				} else if (response.status === 401) {
+					clearPasswordAndShowLogin();
+				} else {
+					showLogin("login");
+				}
+			});
+		} else {
+			showLogin("login");
+		}
+	}
+
+	init();
+})();
+</script>
+</body>
+</html>
