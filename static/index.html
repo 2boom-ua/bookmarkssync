@@ -15,10 +15,12 @@
 		--ink-2: #666E7D;
 		--line: #DCE0E6;
 		--hover: #EEF0F3;
-        --mfooter: var(--ink-2);
+		--mfooter: var(--ink-2);
 
 		--accent: #2F5FD0;
 		--accent-ink: #FFFFFF;
+		--violet: #7C4DFF;
+		--violet-ink: #FFFFFF;
 
 		--add: #1B7A3D;
 		--del: #B3261E;
@@ -35,10 +37,12 @@
 			--ink-2: #9AA1AC;
 			--line: #2E333B;
 			--hover: #262A31;
-            --mfooter: var(--ink-2);
+			--mfooter: var(--ink-2);
 
 			--accent: #6E93E8;
 			--accent-ink: #FFFFFF;
+			--violet: #B39DFF;
+			--violet-ink: #FFFFFF;
 
 			--add: #5FBE81;
 			--del: #F09088;
@@ -114,10 +118,10 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
 	}
-	.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-	.btn.primary:hover { opacity: 0.92; }
 	.btn.danger { background: var(--del); color: #FFFFFF; border-color: var(--del); }
 	.btn.danger:hover { opacity: 0.92; }
+	.btn.violet { background: var(--violet); color: var(--violet-ink); border-color: var(--violet); }
+	.btn.violet:hover { opacity: 0.92; }
 	.btn.link { border: 0; background: none; color: var(--accent); padding: 0; height: auto; font-weight: 500; }
 	.btn.link:hover { text-decoration: underline; }
 
@@ -158,6 +162,7 @@
 		align-items: start;
 	}
 	.col-side > section + section { margin-top: 24px; }
+	.col-main > section + section { margin-top: 24px; }
 	@media (max-width: 860px) {
 		.layout { grid-template-columns: minmax(0, 1fr); }
 		.col-side { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
@@ -175,10 +180,40 @@
 	}
 	.panel-head {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		margin-bottom: 12px;
+		margin-bottom: 4px;
+	}
+	.export-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+	}
+	.export-note {
+		margin: 0;
+		font-size: 13px;
+		color: var(--ink-2);
+	}
+	.export-actions {
+		display: flex;
+		gap: 8px;
+		flex: none;
+	}
+	.export-actions .btn {
+		height: 32px;
+		padding: 0 14px;
+		font-size: 13px;
+	}
+	@media (max-width: 640px) {
+		.export-row {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.export-actions {
+			justify-content: flex-end;
+		}
 	}
 	.meta { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 
@@ -293,7 +328,6 @@
 	.dialog .error { min-height: 18px; margin: 2px 0 10px; font-size: 13px; font-weight: 600; color: var(--del); }
 	.dialog .buttons { display: flex; gap: 8px; }
 	.dialog .buttons .primary { flex: 1; }
-
 	.modal-msg { margin: 0 0 18px; font-size: 14px; color: var(--ink); white-space: pre-line; }
 
 	/* ---------- toast ---------- */
@@ -316,14 +350,7 @@
 	.toast.show { opacity: 1; }
 	.toast.error { background: var(--del); color: #fff; }
 
-	@media (max-width: 560px) {
-		main { padding: 16px 14px 40px; }
-		.b-sub { display: none; }
-		.top-row { flex-wrap: wrap; }
-		.top-actions { width: 100%; }
-		.top-actions .btn { flex: 1; }
-	}
-
+	/* ---------- footer ---------- */
 	.footer {
 		position: fixed;
 		bottom: 0;
@@ -338,6 +365,14 @@
 	}
 	.footer strong {
 		font-weight: 600;
+	}
+
+	@media (max-width: 560px) {
+		main { padding: 16px 14px 40px; }
+		.b-sub { display: none; }
+		.top-row { flex-wrap: wrap; }
+		.top-actions { width: 100%; }
+		.top-actions .btn { flex: 1; }
 	}
 </style>
 </head>
@@ -371,12 +406,28 @@
 			<input type="search" id="search-input" class="search-input" placeholder="Search by title or URL" aria-label="Search bookmarks" autocomplete="off">
 			<div class="tree" id="tree"></div>
 		</section>
+
+		<section id="section-export" class="panel hidden">
+			<div class="panel-head">
+				<h2>Export</h2>
+			</div>
+			<div class="export-row">
+				<p class="export-note">
+					Download the merged bookmarks as a JSON file (Chrome/Edge format)
+					or as an HTML file (Netscape Bookmark format) for importing into a browser.
+				</p>
+				<div class="export-actions">
+					<button id="btn-export-json" class="btn solid" type="button">Export JSON</button>
+					<button id="btn-export-html" class="btn violet" type="button">Export HTML</button>
+				</div>
+			</div>
+		</section>
 	</div>
 
 	<div class="col-side">
 		<section id="section-history" class="panel hidden">
 			<h2>Versions</h2>
-			<p class="hint">Saved after every change. Restoring makes both clients match it.</p>
+			<p class="hint">Saved after every change. Restoring makes both slots match it.</p>
 			<table>
 				<thead>
 					<tr>
@@ -391,7 +442,7 @@
 
 		<section id="section-maint" class="panel hidden">
 			<h2>Maintenance</h2>
-			<p class="hint">Resetting keeps bookmarks on the server. That client's next sync only adds, never deletes.</p>
+			<p class="hint">Resetting keeps bookmarks on the server. That slot's next sync only adds, never deletes.</p>
 			<div class="maint-actions">
 				<button id="btn-reset-chrome" class="btn danger" type="button">Reset Slot 1 snapshot</button>
 				<button id="btn-reset-edge" class="btn danger" type="button">Reset Slot 2 snapshot</button>
@@ -430,7 +481,7 @@
 		</div>
 		<div class="error" id="login-error" role="alert"></div>
 		<div class="buttons">
-			<button id="login-submit" class="btn primary" type="button">Sign in</button>
+			<button id="login-submit" class="btn solid primary" type="button">Sign in</button>
 			<button id="login-cancel" class="btn hidden" type="button">Cancel</button>
 		</div>
 	</div>
@@ -441,7 +492,7 @@
 		<h3 id="confirm-title">Confirm</h3>
 		<p class="modal-msg" id="confirm-msg"></p>
 		<div class="buttons">
-			<button id="confirm-ok" class="btn primary" type="button">OK</button>
+			<button id="confirm-ok" class="btn solid primary" type="button">OK</button>
 			<button id="confirm-cancel" class="btn" type="button">Cancel</button>
 		</div>
 	</div>
@@ -461,7 +512,6 @@
 	};
 	var CLIENT_LABELS = { chrome: "Slot 1", edge: "Slot 2" };
 	var SEARCH_LIMIT = 300;
-
 	var POLL_INTERVAL_MS = 60000;
 
 	var state = {
@@ -490,6 +540,11 @@
 		loginSubmit: document.getElementById("login-submit"),
 		loginCancel: document.getElementById("login-cancel"),
 		loginError: document.getElementById("login-error"),
+		confirmModal: document.getElementById("confirm-modal"),
+		confirmTitle: document.getElementById("confirm-title"),
+		confirmMsg: document.getElementById("confirm-msg"),
+		confirmOk: document.getElementById("confirm-ok"),
+		confirmCancel: document.getElementById("confirm-cancel"),
 		statusRow: document.getElementById("status-row"),
 		tree: document.getElementById("tree"),
 		treeMeta: document.getElementById("tree-meta"),
@@ -497,15 +552,12 @@
 		historyBody: document.getElementById("history-body"),
 		btnResetChrome: document.getElementById("btn-reset-chrome"),
 		btnResetEdge: document.getElementById("btn-reset-edge"),
-		confirmModal: document.getElementById("confirm-modal"),
-		confirmTitle: document.getElementById("confirm-title"),
-		confirmMsg: document.getElementById("confirm-msg"),
-		confirmOk: document.getElementById("confirm-ok"),
-		confirmCancel: document.getElementById("confirm-cancel"),
+		btnExportJson: document.getElementById("btn-export-json"),
+		btnExportHtml: document.getElementById("btn-export-html"),
 		toast: document.getElementById("toast")
 	};
 
-	var sections = ["section-status", "section-bookmarks", "section-history", "section-maint"];
+	var sections = ["section-status", "section-bookmarks", "section-export", "section-history", "section-maint"];
 
 	function mk(tag, cls, text) {
 		var n = document.createElement(tag);
@@ -832,7 +884,7 @@
 		el.tree.textContent = "";
 		if (!tree || tree.length === 0) {
 			el.treeMeta.textContent = "";
-			el.tree.appendChild(mk("div", "empty", "No bookmarks yet. Sync a client to fill this list."));
+			el.tree.appendChild(mk("div", "empty", "No bookmarks yet. Sync a slot to fill this list."));
 			return;
 		}
 		var total = 0;
@@ -856,7 +908,7 @@
 			var title = (node.title || "").toLocaleLowerCase();
 			var url = (node.url || "").toLocaleLowerCase();
 			if (title.indexOf(q) !== -1 || url.indexOf(q) !== -1) matched.push({ node: node, ancestors: ancestors });
-		}, []);
+		});
 
 		el.tree.textContent = "";
 		if (matched.length === 0) {
@@ -932,6 +984,163 @@
 			tr.appendChild(tdAction);
 			el.historyBody.appendChild(tr);
 		});
+	}
+
+	/* ---------- export ---------- */
+
+	var ROOT_TITLES = {
+		"bookmark_bar": "Bookmarks bar",
+		"other": "Other bookmarks",
+		"mobile": "Mobile bookmarks"
+	};
+
+	var ROOT_FOLDER_TYPES = {
+		"bookmark_bar": "bookmarks-bar",
+		"other": "other",
+		"mobile": "mobile"
+	};
+
+	function downloadBlob(content, filename, mime) {
+		var blob = new Blob([content], { type: mime });
+		var url = URL.createObjectURL(blob);
+		var a = document.createElement("a");
+		a.href = url;
+		a.download = filename;
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		URL.revokeObjectURL(url);
+	}
+
+	function exportJson() {
+		var tree = state.tree || [];
+		var now = Date.now();
+		var nextId = 1;
+
+		function assignId() {
+			return String(nextId++);
+		}
+
+		function convertNode(node, parentId, index) {
+			var id = assignId();
+			if (node.children) {
+				var children = [];
+				for (var i = 0; i < node.children.length; i++) {
+					children.push(convertNode(node.children[i], id, i));
+				}
+				return {
+					children: children,
+					dateAdded: now,
+					dateGroupModified: now,
+					id: id,
+					index: index,
+					parentId: parentId,
+					syncing: true,
+					title: node.title
+				};
+			}
+			return {
+				dateAdded: typeof node.dateAdded === "number" ? node.dateAdded : now,
+				id: id,
+				index: index,
+				parentId: parentId,
+				syncing: true,
+				title: node.title,
+				url: node.url
+			};
+		}
+
+		var rootId = "0";
+		var rootChildren = [];
+		for (var r = 0; r < tree.length; r++) {
+			var role = tree[r].title;
+			var folderId = String(100 + r);
+			var innerChildren = [];
+			var innerList = tree[r].children || [];
+			for (var c = 0; c < innerList.length; c++) {
+				innerChildren.push(convertNode(innerList[c], folderId, c));
+			}
+			rootChildren.push({
+				children: innerChildren,
+				dateAdded: now,
+				dateGroupModified: now,
+				folderType: ROOT_FOLDER_TYPES[role] || role,
+				id: folderId,
+				index: r,
+				parentId: rootId,
+				syncing: true,
+				title: ROOT_TITLES[role] || role
+			});
+		}
+
+		var root = {
+			children: rootChildren,
+			dateAdded: now,
+			id: rootId,
+			syncing: false,
+			title: ""
+		};
+
+		var json = JSON.stringify([root], null, 2);
+		downloadBlob(json, "bookmarks-merged.json", "application/json");
+	}
+
+	function escapeHtml(s) {
+		return String(s)
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			.replace(/"/g, "&quot;");
+	}
+
+	function exportHtml() {
+		var tree = state.tree || [];
+		var nowSec = Math.floor(Date.now() / 1000);
+		var lines = [];
+
+		lines.push("<!DOCTYPE NETSCAPE-Bookmark-file-1>");
+		lines.push("<!-- This is an automatically generated file.");
+		lines.push("     It will be read and overwritten.");
+		lines.push("     DO NOT EDIT! -->");
+		lines.push('<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">');
+		lines.push("<TITLE>Bookmarks</TITLE>");
+		lines.push("<H1>Bookmarks</H1>");
+		lines.push("<DL><p>");
+
+		function pad(depth) {
+			return "    ".repeat(depth);
+		}
+
+		function emitChildren(children, depth) {
+			for (var i = 0; i < children.length; i++) {
+				var node = children[i];
+				if (node.children) {
+					lines.push(pad(depth) + '<DT><H3 ADD_DATE="' + nowSec + '" LAST_MODIFIED="' + nowSec + '">' + escapeHtml(node.title) + "</H3>");
+					lines.push(pad(depth) + "<DL><p>");
+					emitChildren(node.children, depth + 1);
+					lines.push(pad(depth) + "</DL><p>");
+				} else {
+					var addDate = typeof node.dateAdded === "number"
+						? Math.floor(node.dateAdded / 1000)
+						: nowSec;
+					lines.push(pad(depth) + '<DT><A HREF="' + escapeHtml(node.url) + '" ADD_DATE="' + addDate + '">' + escapeHtml(node.title) + "</A>");
+				}
+			}
+		}
+
+		for (var r = 0; r < tree.length; r++) {
+			var role = tree[r].title;
+			var title = ROOT_TITLES[role] || role;
+			var toolbarAttr = role === "bookmark_bar" ? ' PERSONAL_TOOLBAR_FOLDER="true"' : "";
+			lines.push('    <DT><H3 ADD_DATE="' + nowSec + '" LAST_MODIFIED="' + nowSec + '"' + toolbarAttr + ">" + escapeHtml(title) + "</H3>");
+			lines.push("    <DL><p>");
+			emitChildren(tree[r].children || [], 2);
+			lines.push("    </DL><p>");
+		}
+
+		lines.push("</DL><p>");
+
+		downloadBlob(lines.join("\n") + "\n", "bookmarks-merged.html", "text/html");
 	}
 
 	/* ---------- loading ---------- */
@@ -1040,6 +1249,8 @@
 	el.searchInput.addEventListener("input", function () { applySearch(el.searchInput.value); });
 	el.btnResetChrome.addEventListener("click", function () { resetBrowser("chrome"); });
 	el.btnResetEdge.addEventListener("click", function () { resetBrowser("edge"); });
+	el.btnExportJson.addEventListener("click", exportJson);
+	el.btnExportHtml.addEventListener("click", exportHtml);
 
 	function init() {
 		var saved = null;
