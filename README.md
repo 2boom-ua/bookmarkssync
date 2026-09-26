@@ -277,8 +277,13 @@ To install it:
 
 ## 12. Backup and restore
 
-There is no automatic backup. The entire state lives in a single file:
 
+### Weekly backup with cron
+
+Create `/etc/cron.d/bookmarks-backup`:
+
+```cron
+0 1 * * 0 root sqlite3 /opt/bookmark-sync/bookmarks.db ".backup /opt/bookmark-sync/bookmarks.db.bak"
 ```
 /opt/bookmark-sync/bookmarks.db
 ```
