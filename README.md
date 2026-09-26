@@ -1,3 +1,7 @@
+<div align="center">  
+    <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/icons/icon128.png?raw=true" alt="" width="128" height="128">
+</div>
+
 # Bookmarks Sync
 
 Self-hosted server that merges bookmarks from two browser profiles ("slots")
