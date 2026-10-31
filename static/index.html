@@ -444,8 +444,8 @@
 			<h2>Maintenance</h2>
 			<p class="hint">Resetting keeps bookmarks on the server. That slot's next sync only adds, never deletes.</p>
 			<div class="maint-actions">
-				<button id="btn-reset-chrome" class="btn danger" type="button">Reset Slot 1 snapshot</button>
-				<button id="btn-reset-edge" class="btn danger" type="button">Reset Slot 2 snapshot</button>
+				<button id="btn-reset-slot1" class="btn danger" type="button">Reset Slot 1 snapshot</button>
+				<button id="btn-reset-slot2" class="btn danger" type="button">Reset Slot 2 snapshot</button>
 			</div>
 		</section>
 	</div>
@@ -510,7 +510,7 @@
 		other: "Other bookmarks",
 		mobile: "Mobile bookmarks"
 	};
-	var CLIENT_LABELS = { chrome: "Slot 1", edge: "Slot 2" };
+	var CLIENT_LABELS = { slot1: "Slot 1", slot2: "Slot 2" };
 	var SEARCH_LIMIT = 300;
 	var POLL_INTERVAL_MS = 60000;
 
@@ -520,7 +520,7 @@
 		mustChange: false,
 		loginMode: "login",
 		pollTimer: null,
-		lastUpdated: { canonical: null, chrome: null, edge: null }
+		lastUpdated: { canonical: null, slot1: null, slot2: null }
 	};
 
 	var el = {
@@ -550,8 +550,8 @@
 		treeMeta: document.getElementById("tree-meta"),
 		searchInput: document.getElementById("search-input"),
 		historyBody: document.getElementById("history-body"),
-		btnResetChrome: document.getElementById("btn-reset-chrome"),
-		btnResetEdge: document.getElementById("btn-reset-edge"),
+		btnResetSlot1: document.getElementById("btn-reset-slot1"),
+		btnResetSlot2: document.getElementById("btn-reset-slot2"),
 		btnExportJson: document.getElementById("btn-export-json"),
 		btnExportHtml: document.getElementById("btn-export-html"),
 		toast: document.getElementById("toast")
@@ -791,9 +791,9 @@
 	function renderStatus(data) {
 		el.statusRow.textContent = "";
 		var stats = [
-			{ key: "chrome", d: data.chrome, browser: true },
+			{ key: "slot1", d: data.slot1, browser: true },
 			{ key: "merged", label: "Merged", d: data.canonical, browser: false },
-			{ key: "edge", d: data.edge, browser: true }
+			{ key: "slot2", d: data.slot2, browser: true }
 		];
 		stats.forEach(function (s) {
 			var box = mk("div", "stat");
@@ -1151,8 +1151,8 @@
 			if (response.status === 200) {
 				state.lastUpdated = {
 					canonical: response.data.canonical.updated_at,
-					chrome: response.data.chrome.updated_at,
-					edge: response.data.edge.updated_at
+					slot1: response.data.slot1.updated_at,
+					slot2: response.data.slot2.updated_at
 				};
 				renderStatus(response.data);
 			}
@@ -1161,8 +1161,8 @@
 
 	function statusChanged(data) {
 		return data.canonical.updated_at !== state.lastUpdated.canonical
-			|| data.chrome.updated_at !== state.lastUpdated.chrome
-			|| data.edge.updated_at !== state.lastUpdated.edge;
+			|| data.slot1.updated_at !== state.lastUpdated.slot1
+			|| data.slot2.updated_at !== state.lastUpdated.slot2;
 	}
 
 	function pollStatus() {
@@ -1173,8 +1173,8 @@
 			if (statusChanged(response.data)) {
 				state.lastUpdated = {
 					canonical: response.data.canonical.updated_at,
-					chrome: response.data.chrome.updated_at,
-					edge: response.data.edge.updated_at
+					slot1: response.data.slot1.updated_at,
+					slot2: response.data.slot2.updated_at
 				};
 				renderStatus(response.data);
 				loadTree();
@@ -1247,8 +1247,8 @@
 	el.btnLogout.addEventListener("click", clearPasswordAndShowLogin);
 	el.btnChangePassword.addEventListener("click", openChangePasswordModal);
 	el.searchInput.addEventListener("input", function () { applySearch(el.searchInput.value); });
-	el.btnResetChrome.addEventListener("click", function () { resetBrowser("chrome"); });
-	el.btnResetEdge.addEventListener("click", function () { resetBrowser("edge"); });
+	el.btnResetSlot1.addEventListener("click", function () { resetBrowser("slot1"); });
+	el.btnResetSlot2.addEventListener("click", function () { resetBrowser("slot2"); });
 	el.btnExportJson.addEventListener("click", exportJson);
 	el.btnExportHtml.addEventListener("click", exportHtml);
 
