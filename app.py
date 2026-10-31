@@ -28,7 +28,7 @@ RATE_WINDOW_SECONDS = 60
 RATE_MAX_FAILURES = 10
 RATE_BLOCK_SECONDS = 300
 
-ALLOWED_BROWSERS = ("chrome", "edge")
+ALLOWED_BROWSERS = ("slot1", "slot2")
 
 # Public paths that do not require password change to be completed
 MUST_CHANGE_ALLOWED_PATHS = ("/health", "/auth/status", "/auth/change")
@@ -633,7 +633,7 @@ def sync_endpoint():
 		return jsonify({"error": "bad_request", "detail": "body must be a JSON object"}), 400
 	browser = data.get("browser")
 	if browser not in ALLOWED_BROWSERS:
-		return jsonify({"error": "bad_request", "detail": "browser must be chrome or edge"}), 400
+		return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
 	tree = data.get("tree")
 	if not isinstance(tree, list):
 		return jsonify({"error": "bad_request", "detail": "tree must be an array"}), 400
@@ -774,7 +774,7 @@ def sync_ack_endpoint():
 		return jsonify({"error": "bad_request", "detail": "body must be a JSON object"}), 400
 	browser = data.get("browser")
 	if browser not in ALLOWED_BROWSERS:
-		return jsonify({"error": "bad_request", "detail": "browser must be chrome or edge"}), 400
+		return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
 	sync_id = data.get("sync_id")
 	if not isinstance(sync_id, str):
 		return jsonify({"error": "bad_request", "detail": "sync_id must be a string"}), 400
@@ -857,7 +857,7 @@ def bookmarks_endpoint():
 	browser = request.args.get("browser")
 	if browser is not None:
 		if browser not in ALLOWED_BROWSERS:
-			return jsonify({"error": "bad_request", "detail": "browser must be chrome or edge"}), 400
+			return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
 		conn = get_db()
 		snapshot_tree, snapshot_updated = load_snapshot(conn, browser)
 		if snapshot_tree is None:
@@ -940,7 +940,7 @@ def history_endpoint():
 @require_auth
 def reset_endpoint(browser):
 	if browser not in ALLOWED_BROWSERS:
-		return jsonify({"error": "bad_request", "detail": "browser must be chrome or edge"}), 400
+		return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
 	with sync_lock:
 		conn = get_db()
 		try:
