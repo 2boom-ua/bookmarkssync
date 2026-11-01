@@ -4,10 +4,10 @@
 
 # Bookmarks Sync
 
-Self-hosted server that merges bookmarks from two browser profiles ("slots")
-into one canonical set and keeps both clients in sync. Includes a web UI for
-status, browsing, search, version history, and rollback, plus a browser
-extension for Chrome and Edge (Manifest V3).
+Self-hosted server that merges bookmarks from multiple browser profiles
+("slots") into one canonical set and keeps every client in sync. Includes a
+web UI for status, browsing, search, version history, and rollback, plus a
+browser extension for Chrome and Edge (Manifest V3).
 
 ---
 
@@ -255,7 +255,56 @@ hash from the database on every request.
 
 ---
 
-## 11. Browser extension
+## 11. Slots
+
+A **slot** is a server-side channel for one browser profile. The server has
+eight slots, `slot1` … `slot8`; the web UI shows them as **Slot 1** …
+**Slot 8**.
+
+A slot is **not** a browser name. It does not matter whether the client is
+Chrome or Edge; what matters is that each client has its own slot.
+
+### When one slot is enough
+
+- Syncing bookmarks between **different browsers** (for example, Chrome and
+  Edge) that have separate accounts and do not sync bookmarks with each
+  other.
+- Keeping a **backup** of bookmarks on your own server, in addition to the
+  cloud sync provided by the browser.
+- Keeping a **version history** and being able to roll back to a previous
+  state.
+
+In these cases one slot is enough. All clients send their state to the same
+slot, and the server merges them into one canonical tree.
+
+### When you need several slots
+
+- Two computers with the **same Chrome account**. Chrome already syncs
+  bookmarks between them, so installing the extension on both is
+  unnecessary. If you still want to do it, use **different slots**, so the
+  server sees them as two independent sources.
+- Keeping bookmarks of different profiles (for example, *work* and *home*)
+  isolated from each other, so they do not mix in the merged tree.
+- Testing: you want to see how each client behaves separately.
+
+### Why two clients must not share one slot
+
+A slot is designed for **one client**. If two clients use the same slot:
+
+- every `/sync` overwrites the slot snapshot with that client's tree;
+- the server sees the difference between the two trees as deletions;
+- bookmarks that exist on one client but not on the other are **deleted**
+  from both;
+- the result is chaotic add/remove cycles and lost bookmarks.
+
+If you are about to install the extension on a second computer with the
+same Chrome account, ask yourself: **why?** Chrome already syncs
+bookmarks. The extension only adds value when you need cross-browser sync,
+a server-side backup, or version history.
+
+---
+
+## 12. Browser extension
 
 The extension lives in a separate directory. It is a Manifest V3 extension
 that works in Chrome and Edge.
@@ -268,15 +317,19 @@ To install it:
 4. Open the extension popup and enter:
    - **Server URL** — `https://bookmarks.example.com`
    - **Password** — the one you set above
-   - **Slot** — `Slot 1` for the first browser profile, `Slot 2` for the second
+   - **Slot** — `Slot 1` … `Slot 8`; each client must have its own slot
    - **Sync every** — interval from 5 minutes to 2 hours
    - Enable **Automatic sync**
 5. Click **Save**, then **Sync now**.
 
+The extension sends the browser account email (via
+`chrome.identity.getProfileUserInfo`) as the slot **comment**. The comment is
+shown in the web UI under each slot. If the browser is not signed in, the
+comment is empty; this does not affect syncing.
+
 ---
 
-## 12. Backup and restore
-
+## 13. Backup and restore
 
 ### Weekly backup with cron
 
@@ -285,10 +338,25 @@ Create `/etc/cron.d/bookmarks-backup`:
 ```cron
 0 1 * * 0 root sqlite3 /opt/bookmark-sync/bookmarks.db ".backup /opt/bookmark-sync/bookmarks.db.bak"
 ```
-/opt/bookmark-sync/bookmarks.db
+
+Set the correct permissions:
+
+```bash
+sudo chown root:root /etc/cron.d/bookmarks-backup
+sudo chmod 644 /etc/cron.d/bookmarks-backup
 ```
 
-To back up, stop the service briefly and copy the file:
+Verify the backup is valid:
+
+```bash
+sqlite3 /opt/bookmark-sync/bookmarks.db.bak "PRAGMA integrity_check;"
+```
+
+Expected output: `ok`.
+
+### Manual backup
+
+Stop the service briefly and copy the file:
 
 ```bash
 sudo systemctl stop bookmarks-sync
@@ -300,15 +368,25 @@ Because the database uses WAL mode, also copy the `-wal` and `-shm` files if
 they exist, or use `sqlite3 bookmarks.db ".backup /path/to/backup.db"` while
 the service is running.
 
-To restore, stop the service, replace the file, and start again.
+### Restore
 
-If the database is lost, both browsers still hold their own bookmarks.
-After resetting both snapshots from the UI (Maintenance section) and syncing
-again, the merged set is rebuilt.
+```bash
+sudo systemctl stop bookmarks-sync
+sudo cp /opt/bookmark-sync/bookmarks.db.bak /opt/bookmark-sync/bookmarks.db
+sudo rm -f /opt/bookmark-sync/bookmarks.db-wal /opt/bookmark-sync/bookmarks.db-shm
+sudo systemctl start bookmarks-sync
+```
+
+Removing `-wal` and `-shm` is required. Otherwise SQLite will try to apply
+old transactions to the restored file and may corrupt it.
+
+If the database is lost entirely, every browser still holds its own
+bookmarks. After resetting the snapshots from the UI (Maintenance section)
+and syncing again, the merged set is rebuilt.
 
 ---
 
-## 13. Updating the app
+## 14. Updating the app
 
 ```bash
 cd /opt/bookmark-sync
@@ -322,7 +400,7 @@ is a no-op.
 
 ---
 
-## 14. Troubleshooting
+## 15. Troubleshooting
 
 **Service fails to start.**
 
@@ -346,3 +424,7 @@ Wait 5 minutes or restart the service (`rate limit state is in memory`).
 **`409 mass_delete_blocked`.** The server refused to apply a large deletion.
 This usually means the browser profile was reset or bookmarks were cleared
 locally. In the extension popup, click **Force sync** to confirm.
+
+**Slot comment is empty in the web UI.** The browser is not signed in, or
+the account is an on-premises account that does not expose an email. This
+does not affect syncing.

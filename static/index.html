@@ -145,6 +145,7 @@
 	.stat:first-child { border-left: 0; }
 	.stat-label { font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; color: var(--ink-2); }
 	.stat-num { font-size: 26px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+	.stat-comment { font-size: 13px; color: var(--ink-2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;}
 	.stat-time { font-size: 13px; color: var(--ink-2); }
 	.stat-warn { font-size: 12.5px; font-weight: 600; color: var(--warn); margin-top: 4px; }
 
@@ -287,7 +288,10 @@
 	.chg .none { color: var(--ink-2); }
 
 	/* ---------- maintenance ---------- */
-	.maint-actions { display: flex; flex-direction: column; gap: 8px; }
+	.maint-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+	@media (max-width: 400px) {
+		.maint-actions { grid-template-columns: 1fr; }
+	}
 
 	/* ---------- gate (sign-in / change password) ---------- */
 	.gate {
@@ -444,8 +448,14 @@
 			<h2>Maintenance</h2>
 			<p class="hint">Resetting keeps bookmarks on the server. That slot's next sync only adds, never deletes.</p>
 			<div class="maint-actions">
-				<button id="btn-reset-slot1" class="btn danger" type="button">Reset Slot 1 snapshot</button>
-				<button id="btn-reset-slot2" class="btn danger" type="button">Reset Slot 2 snapshot</button>
+				<button id="btn-reset-slot1" class="btn danger" type="button">Reset Slot 1</button>
+				<button id="btn-reset-slot2" class="btn danger" type="button">Reset Slot 2</button>
+				<button id="btn-reset-slot3" class="btn danger" type="button">Reset Slot 3</button>
+				<button id="btn-reset-slot4" class="btn danger" type="button">Reset Slot 4</button>
+				<button id="btn-reset-slot5" class="btn danger" type="button">Reset Slot 5</button>
+				<button id="btn-reset-slot6" class="btn danger" type="button">Reset Slot 6</button>
+				<button id="btn-reset-slot7" class="btn danger" type="button">Reset Slot 7</button>
+				<button id="btn-reset-slot8" class="btn danger" type="button">Reset Slot 8</button>
 			</div>
 		</section>
 	</div>
@@ -499,7 +509,6 @@
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
 <script>
 (function () {
 	"use strict";
@@ -510,7 +519,10 @@
 		other: "Other bookmarks",
 		mobile: "Mobile bookmarks"
 	};
-	var CLIENT_LABELS = { slot1: "Slot 1", slot2: "Slot 2" };
+	var CLIENT_LABELS = {
+		slot1: "Slot 1", slot2: "Slot 2", slot3: "Slot 3", slot4: "Slot 4",
+		slot5: "Slot 5", slot6: "Slot 6", slot7: "Slot 7", slot8: "Slot 8"
+	};
 	var SEARCH_LIMIT = 300;
 	var POLL_INTERVAL_MS = 60000;
 
@@ -552,6 +564,12 @@
 		historyBody: document.getElementById("history-body"),
 		btnResetSlot1: document.getElementById("btn-reset-slot1"),
 		btnResetSlot2: document.getElementById("btn-reset-slot2"),
+		btnResetSlot3: document.getElementById("btn-reset-slot3"),
+		btnResetSlot4: document.getElementById("btn-reset-slot4"),
+		btnResetSlot5: document.getElementById("btn-reset-slot5"),
+		btnResetSlot6: document.getElementById("btn-reset-slot6"),
+		btnResetSlot7: document.getElementById("btn-reset-slot7"),
+		btnResetSlot8: document.getElementById("btn-reset-slot8"),
 		btnExportJson: document.getElementById("btn-export-json"),
 		btnExportHtml: document.getElementById("btn-export-html"),
 		toast: document.getElementById("toast")
@@ -790,15 +808,31 @@
 
 	function renderStatus(data) {
 		el.statusRow.textContent = "";
-		var stats = [
-			{ key: "slot1", d: data.slot1, browser: true },
-			{ key: "merged", label: "Merged", d: data.canonical, browser: false },
-			{ key: "slot2", d: data.slot2, browser: true }
-		];
+		var stats = [];
+		var slotKeys = Object.keys(data.slots || {}).sort();
+		var mergedAdded = false;
+		slotKeys.forEach(function (key) {
+			stats.push({ key: key, d: data.slots[key], browser: true });
+			if (key === "slot1" && !mergedAdded) {
+				stats.push({ key: "merged", label: "Merged", d: data.canonical, browser: false });
+				mergedAdded = true;
+			}
+		});
+		if (!mergedAdded) {
+			stats.push({ key: "merged", label: "Merged", d: data.canonical, browser: false });
+		}
+
 		stats.forEach(function (s) {
 			var box = mk("div", "stat");
-			box.appendChild(mk("div", "stat-label", s.label || CLIENT_LABELS[s.key]));
+			var labelRow = mk("div", "stat-label");
+			labelRow.textContent = s.label || CLIENT_LABELS[s.key] || s.key;
+			box.appendChild(labelRow);
 			box.appendChild(mk("div", "stat-num", fmtNum(s.d.count)));
+
+			if (s.browser && s.d.comment) {
+				box.appendChild(mk("div", "stat-comment", s.d.comment));
+			}
+
 			var label;
 			if (!s.d.updated_at) {
 				label = s.browser ? "Never synced" : "No changes yet";
@@ -814,7 +848,6 @@
 			el.statusRow.appendChild(box);
 		});
 	}
-
 	/* ---------- bookmark tree ---------- */
 
 	function safeHttp(url) {
@@ -1149,20 +1182,33 @@
 		return api("/status").then(function (response) {
 			if (handleAuthFailure(response)) return;
 			if (response.status === 200) {
-				state.lastUpdated = {
-					canonical: response.data.canonical.updated_at,
-					slot1: response.data.slot1.updated_at,
-					slot2: response.data.slot2.updated_at
-				};
+				state.lastUpdated = snapshotTimes(response.data);
 				renderStatus(response.data);
 			}
 		});
 	}
 
+	function snapshotTimes(data) {
+		var result = { canonical: data.canonical.updated_at };
+		Object.keys(data.slots || {}).forEach(function (key) {
+			result[key] = data.slots[key].updated_at;
+		});
+		return result;
+	}
+
 	function statusChanged(data) {
-		return data.canonical.updated_at !== state.lastUpdated.canonical
-			|| data.slot1.updated_at !== state.lastUpdated.slot1
-			|| data.slot2.updated_at !== state.lastUpdated.slot2;
+		var current = snapshotTimes(data);
+		var prev = state.lastUpdated || {};
+		var keys = Object.keys(current);
+		for (var i = 0; i < keys.length; i++) {
+			var k = keys[i];
+			if (current[k] !== prev[k]) return true;
+		}
+		var prevKeys = Object.keys(prev);
+		for (var j = 0; j < prevKeys.length; j++) {
+			if (!(prevKeys[j] in current)) return true;
+		}
+		return false;
 	}
 
 	function pollStatus() {
@@ -1171,11 +1217,7 @@
 			if (handleAuthFailure(response)) return;
 			if (response.status !== 200) return;
 			if (statusChanged(response.data)) {
-				state.lastUpdated = {
-					canonical: response.data.canonical.updated_at,
-					slot1: response.data.slot1.updated_at,
-					slot2: response.data.slot2.updated_at
-				};
+				state.lastUpdated = snapshotTimes(response.data);
 				renderStatus(response.data);
 				loadTree();
 				loadHistory();
@@ -1249,6 +1291,12 @@
 	el.searchInput.addEventListener("input", function () { applySearch(el.searchInput.value); });
 	el.btnResetSlot1.addEventListener("click", function () { resetBrowser("slot1"); });
 	el.btnResetSlot2.addEventListener("click", function () { resetBrowser("slot2"); });
+	el.btnResetSlot3.addEventListener("click", function () { resetBrowser("slot3"); });
+	el.btnResetSlot4.addEventListener("click", function () { resetBrowser("slot4"); });
+	el.btnResetSlot5.addEventListener("click", function () { resetBrowser("slot5"); });
+	el.btnResetSlot6.addEventListener("click", function () { resetBrowser("slot6"); });
+	el.btnResetSlot7.addEventListener("click", function () { resetBrowser("slot7"); });
+	el.btnResetSlot8.addEventListener("click", function () { resetBrowser("slot8"); });
 	el.btnExportJson.addEventListener("click", exportJson);
 	el.btnExportHtml.addEventListener("click", exportHtml);
 

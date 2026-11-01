@@ -28,7 +28,7 @@ RATE_WINDOW_SECONDS = 60
 RATE_MAX_FAILURES = 10
 RATE_BLOCK_SECONDS = 300
 
-ALLOWED_BROWSERS = ("slot1", "slot2")
+ALLOWED_BROWSERS = ("slot1", "slot2", "slot3", "slot4", "slot5", "slot6", "slot7", "slot8")
 
 # Public paths that do not require password change to be completed
 MUST_CHANGE_ALLOWED_PATHS = ("/health", "/auth/status", "/auth/change")
@@ -130,6 +130,14 @@ def init_db():
 			CREATE TABLE IF NOT EXISTS settings (
 				key TEXT PRIMARY KEY,
 				value TEXT NOT NULL
+			)
+			"""
+		)
+		conn.execute(
+			"""
+			CREATE TABLE IF NOT EXISTS slots (
+				id TEXT PRIMARY KEY,
+				comment TEXT NOT NULL
 			)
 			"""
 		)
@@ -633,7 +641,7 @@ def sync_endpoint():
 		return jsonify({"error": "bad_request", "detail": "body must be a JSON object"}), 400
 	browser = data.get("browser")
 	if browser not in ALLOWED_BROWSERS:
-		return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
 	tree = data.get("tree")
 	if not isinstance(tree, list):
 		return jsonify({"error": "bad_request", "detail": "tree must be an array"}), 400
@@ -774,10 +782,13 @@ def sync_ack_endpoint():
 		return jsonify({"error": "bad_request", "detail": "body must be a JSON object"}), 400
 	browser = data.get("browser")
 	if browser not in ALLOWED_BROWSERS:
-		return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
 	sync_id = data.get("sync_id")
 	if not isinstance(sync_id, str):
 		return jsonify({"error": "bad_request", "detail": "sync_id must be a string"}), 400
+	comment = data.get("comment", "")
+	if not isinstance(comment, str):
+		return jsonify({"error": "bad_request", "detail": "comment must be a string"}), 400
 
 	with sync_lock:
 		conn = get_db()
@@ -823,6 +834,11 @@ def sync_ack_endpoint():
 				(browser, json.dumps(pending_tree, ensure_ascii=False), utc_now_iso()),
 			)
 			delete_pending(conn, browser)
+			conn.execute(
+				"INSERT INTO slots(id, comment) VALUES(?, ?) "
+				"ON CONFLICT(id) DO UPDATE SET comment = excluded.comment",
+				(browser, comment),
+			)
 			conn.execute("COMMIT")
 		except Exception:
 			conn.execute("ROLLBACK")
@@ -857,7 +873,7 @@ def bookmarks_endpoint():
 	browser = request.args.get("browser")
 	if browser is not None:
 		if browser not in ALLOWED_BROWSERS:
-			return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
+			return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
 		conn = get_db()
 		snapshot_tree, snapshot_updated = load_snapshot(conn, browser)
 		if snapshot_tree is None:
@@ -900,20 +916,50 @@ def status_endpoint():
 		"canonical": {
 			"updated_at": canonical_updated,
 			"count": len(canonical_flat),
-		}
+		},
+		"slots": {},
 	}
 	for browser in ALLOWED_BROWSERS:
 		snapshot_tree, snapshot_updated = load_snapshot(conn, browser)
 		if snapshot_tree is None:
-			count = 0
-		else:
-			count = len(flatten_entries_only(snapshot_tree))
-		response[browser] = {
+			continue
+		count = len(flatten_entries_only(snapshot_tree))
+		row = conn.execute(
+			"SELECT comment FROM slots WHERE id = ?", (browser,)
+		).fetchone()
+		comment = row["comment"] if row is not None else ""
+		response["slots"][browser] = {
+			"comment": comment,
 			"updated_at": snapshot_updated,
 			"count": count,
 		}
 	return jsonify(response)
 
+
+@app.route("/slots/<browser>", methods=["POST"])
+@require_auth
+def slot_comment_endpoint(browser):
+	if browser not in ALLOWED_BROWSERS:
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
+	data = request.get_json(silent=True)
+	if not isinstance(data, dict):
+		return jsonify({"error": "bad_request", "detail": "body must be a JSON object"}), 400
+	comment = data.get("comment")
+	if not isinstance(comment, str):
+		return jsonify({"error": "bad_request", "detail": "comment must be a string"}), 400
+	conn = get_db()
+	try:
+		conn.execute("BEGIN IMMEDIATE")
+		conn.execute(
+			"INSERT INTO slots(id, comment) VALUES(?, ?) "
+			"ON CONFLICT(id) DO UPDATE SET comment = excluded.comment",
+			(browser, comment),
+		)
+		conn.execute("COMMIT")
+	except Exception:
+		conn.execute("ROLLBACK")
+		raise
+	return jsonify({"status": "ok"})
 
 @app.route("/history", methods=["GET"])
 @require_auth
@@ -940,7 +986,7 @@ def history_endpoint():
 @require_auth
 def reset_endpoint(browser):
 	if browser not in ALLOWED_BROWSERS:
-		return jsonify({"error": "bad_request", "detail": "browser must be slot1 or slot2"}), 400
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
 	with sync_lock:
 		conn = get_db()
 		try:

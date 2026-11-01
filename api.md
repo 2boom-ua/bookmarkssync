@@ -46,6 +46,21 @@ When `429` is returned, the response includes `Retry-After: 300` (seconds).
 
 ---
 
+## Slots
+
+The server has eight slots: `slot1` … `slot8`. A slot is a server-side
+channel for one browser profile. It is not a browser name.
+
+Every slot may have an optional **comment** — a free-form string, usually
+the browser account email. The comment is shown in the web UI under the
+slot label and does not affect syncing.
+
+Slots are created lazily: the first `/sync/ack` (or `POST /slots/<slot>`)
+for a slot creates its row in the `slots` table. A slot without a snapshot
+does not appear in `/status`.
+
+---
+
 ## Authentication
 
 ### `GET /auth/status`
@@ -125,7 +140,7 @@ returns the changes the client must apply.
 
 ```json
 {
-  "browser": "chrome",
+  "browser": "slot1",
   "tree": [
     {"title": "bookmark_bar", "children": [
       {"title": "Example", "url": "https://example.com", "dateAdded": 1700000000000}
@@ -141,7 +156,7 @@ returns the changes the client must apply.
 
 | Field | Type | Description |
 |---|---|---|
-| `browser` | string | `chrome` or `edge`. This is the slot identifier. |
+| `browser` | string | Slot identifier: `slot1` … `slot8`. |
 | `tree` | array | Array of root nodes. Each root must have `title` (`bookmark_bar`, `other`, or `mobile`) and `children`. |
 | `force` | boolean | Optional, default `false`. When `true`, skips the mass-delete protection. |
 
@@ -205,10 +220,19 @@ Confirms that the client has applied the changes from a previous `/sync`.
 
 ```json
 {
-  "browser": "chrome",
-  "sync_id": "b7c3f1e2-..."
+  "browser": "slot1",
+  "sync_id": "b7c3f1e2-...",
+  "comment": "user@example.com"
 }
 ```
+
+**Fields**
+
+| Field | Type | Description |
+|---|---|---|
+| `browser` | string | Slot identifier. |
+| `sync_id` | string | Value returned by the preceding `/sync`. |
+| `comment` | string | Optional. Slot comment, usually the browser account email. An empty string is allowed. Non-string values are rejected with `400`. |
 
 **Response**
 
@@ -221,11 +245,15 @@ On success:
 - If the canonical tree changed, a new version is written to `history`.
 - The pending tree becomes the new canonical tree.
 - The snapshot for the slot is updated to what the client reported.
+- The `slots` row for this slot is upserted with the supplied `comment`.
 - The pending record is deleted.
+
+The comment is written even when the canonical tree did not change, so a
+comment update on its own is valid.
 
 **Errors**
 
-- `400 bad_request` for invalid body.
+- `400 bad_request` for invalid body, or a non-string `comment`.
 - `401 unauthorized`.
 - `403 password_change_required`.
 - `409 sync_id_mismatch` when the `sync_id` does not match the pending
@@ -241,7 +269,7 @@ Returns the canonical (merged) tree.
 
 **Query parameter**
 
-- `browser` — optional. `chrome` or `edge`. When given, returns the stored
+- `browser` — optional. Slot identifier. When given, returns the stored
   snapshot for that slot instead of the canonical tree.
 
 **Response**
@@ -251,13 +279,14 @@ tree is returned as `[]`.
 
 **Errors**
 
-- `400 bad_request` when `browser` is not `chrome` or `edge`.
+- `400 bad_request` when `browser` is not one of the allowed slot
+  identifiers.
 - `404 not_found` when `?browser=` is given but no snapshot exists for that
   slot.
 
 ### `GET /bookmarks/flat`
 
-Returns a flat list of bookmarks across both stored snapshots. Useful for
+Returns a flat list of bookmarks across all stored snapshots. Useful for
 diffing and for external tools.
 
 **Response**
@@ -265,7 +294,7 @@ diffing and for external tools.
 ```json
 [
   {
-    "browser": "chrome",
+    "browser": "slot1",
     "title": "Example",
     "url": "https://example.com",
     "folder_path": ["bookmark_bar"],
@@ -283,23 +312,40 @@ did not provide one. Slots without a snapshot are skipped.
 
 ### `GET /status`
 
-Returns counts and last-update timestamps for the canonical tree and each
-slot.
+Returns counts and last-update timestamps for the canonical tree and every
+slot that has a snapshot.
 
 **Response**
 
 ```json
 {
-  "canonical": {"count": 54, "updated_at": "2026-09-25T18:00:00Z"},
-  "chrome": {"count": 54, "updated_at": "2026-09-25T17:59:00Z"},
-  "edge": {"count": 54, "updated_at": "2026-09-25T17:58:00Z"}
+  "canonical": {
+    "count": 54,
+    "updated_at": "2026-09-25T18:00:00Z"
+  },
+  "slots": {
+    "slot1": {
+      "comment": "user@example.com",
+      "count": 54,
+      "updated_at": "2026-09-25T17:59:00Z"
+    },
+    "slot2": {
+      "comment": "",
+      "count": 54,
+      "updated_at": "2026-09-25T17:58:00Z"
+    }
+  }
 }
 ```
 
 - `count` is the number of bookmarks (nodes with a `url`). Folders are not
   counted.
 - `updated_at` is ISO 8601 in UTC with a trailing `Z`, or `null` when the
-  slot has never synced or the canonical tree is empty.
+  canonical tree is empty.
+- `slots` contains only slots that have a snapshot. Slots without a
+  snapshot are absent.
+- `comment` is a string. It is `""` when no comment has been stored for the
+  slot.
 
 ### `GET /history`
 
@@ -322,17 +368,25 @@ Order: newest first.
 
 ---
 
-## Maintenance
+## Slot comments
 
-### `POST /reset/<browser>`
+### `POST /slots/<browser>`
 
-Deletes the snapshot for a slot. The canonical tree and history are not
-touched. The next `/sync` from that slot is treated as a first-time sync:
-every bookmark in the client's tree is added, nothing is removed.
+Sets the comment for a slot without performing a full sync. Useful for
+external tools. The browser extension does not call this endpoint; it sends
+the comment via `/sync/ack`.
 
 **Path parameter**
 
-- `<browser>` — `chrome` or `edge`.
+- `<browser>` — slot identifier: `slot1` … `slot8`.
+
+**Request**
+
+```json
+{"comment": "user@example.com"}
+```
+
+`comment` must be a string. An empty string is allowed.
 
 **Response**
 
@@ -342,7 +396,34 @@ every bookmark in the client's tree is added, nothing is removed.
 
 **Errors**
 
-- `400 bad_request` when `<browser>` is not `chrome` or `edge`.
+- `400 bad_request` when `<browser>` is not a valid slot or `comment` is
+  not a string.
+
+---
+
+## Maintenance
+
+### `POST /reset/<browser>`
+
+Deletes the snapshot for a slot. The canonical tree and history are not
+touched. The next `/sync` from that slot is treated as a first-time sync:
+every bookmark in the client's tree is added, nothing is removed.
+
+The slot comment is preserved.
+
+**Path parameter**
+
+- `<browser>` — slot identifier.
+
+**Response**
+
+```json
+{"status": "ok"}
+```
+
+**Errors**
+
+- `400 bad_request` when `<browser>` is not a valid slot.
 
 ### `POST /rollback/<id>`
 
