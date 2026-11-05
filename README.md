@@ -428,3 +428,7 @@ locally. In the extension popup, click **Force sync** to confirm.
 **Slot comment is empty in the web UI.** The browser is not signed in, or
 the account is an on-premises account that does not expose an email. This
 does not affect syncing.
+
+## License
+
+Copyright © 2boom, 2026.
