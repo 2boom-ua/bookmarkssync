@@ -137,7 +137,8 @@ def init_db():
 			"""
 			CREATE TABLE IF NOT EXISTS slots (
 				id TEXT PRIMARY KEY,
-				comment TEXT NOT NULL
+				comment TEXT NOT NULL,
+				client_id TEXT
 			)
 			"""
 		)
@@ -786,6 +787,9 @@ def sync_ack_endpoint():
 	sync_id = data.get("sync_id")
 	if not isinstance(sync_id, str):
 		return jsonify({"error": "bad_request", "detail": "sync_id must be a string"}), 400
+	client_id = data.get("client_id")
+	if not isinstance(client_id, str) or not client_id:
+		return jsonify({"error": "bad_request", "detail": "client_id must be a non-empty string"}), 400
 	comment = data.get("comment", "")
 	if not isinstance(comment, str):
 		return jsonify({"error": "bad_request", "detail": "comment must be a string"}), 400
@@ -794,6 +798,13 @@ def sync_ack_endpoint():
 		conn = get_db()
 		try:
 			conn.execute("BEGIN IMMEDIATE")
+			row = conn.execute(
+				"SELECT client_id FROM slots WHERE id = ?", (browser,)
+			).fetchone()
+			if row is not None and row["client_id"] and row["client_id"] != client_id:
+				conn.execute("ROLLBACK")
+				return jsonify({"error": "slot_in_use"}), 409
+
 			pending_id, pending_tree = load_pending(conn, browser)
 			if pending_id is None or pending_id != sync_id:
 				conn.execute("ROLLBACK")
@@ -835,9 +846,11 @@ def sync_ack_endpoint():
 			)
 			delete_pending(conn, browser)
 			conn.execute(
-				"INSERT INTO slots(id, comment) VALUES(?, ?) "
-				"ON CONFLICT(id) DO UPDATE SET comment = excluded.comment",
-				(browser, comment),
+				"INSERT INTO slots(id, comment, client_id) VALUES(?, ?, ?) "
+				"ON CONFLICT(id) DO UPDATE SET "
+				"comment = excluded.comment, "
+				"client_id = COALESCE(slots.client_id, excluded.client_id)",
+				(browser, comment, client_id),
 			)
 			conn.execute("COMMIT")
 		except Exception:
@@ -925,11 +938,13 @@ def status_endpoint():
 			continue
 		count = len(flatten_entries_only(snapshot_tree))
 		row = conn.execute(
-			"SELECT comment FROM slots WHERE id = ?", (browser,)
+			"SELECT comment, client_id FROM slots WHERE id = ?", (browser,)
 		).fetchone()
 		comment = row["comment"] if row is not None else ""
+		client_id = row["client_id"] if row is not None else None
 		response["slots"][browser] = {
 			"comment": comment,
+			"client_id": client_id,
 			"updated_at": snapshot_updated,
 			"count": count,
 		}
@@ -980,6 +995,24 @@ def history_endpoint():
 			}
 		)
 	return jsonify(result)
+
+
+@app.route("/slot/<browser>/unbind", methods=["POST"])
+@require_auth
+def unbind_endpoint(browser):
+	if browser not in ALLOWED_BROWSERS:
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("BEGIN IMMEDIATE")
+			conn.execute("UPDATE slots SET client_id = NULL WHERE id = ?", (browser,))
+			conn.execute("COMMIT")
+		except Exception:
+			conn.execute("ROLLBACK")
+			raise
+	log.info("Unbind slot=%s", browser)
+	return jsonify({"status": "ok"})
 
 
 @app.route("/reset/<browser>", methods=["POST"])

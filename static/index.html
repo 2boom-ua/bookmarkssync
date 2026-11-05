@@ -150,6 +150,7 @@
 	.stat-comment { font-size: 13px; color: var(--ink-2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;}
 	.stat-time { font-size: 13px; color: var(--ink-2); }
 	.stat-warn { font-size: 12.5px; font-weight: 600; color: var(--warn); margin-top: 4px; }
+	.btn.link.small { font-size: 12px; height: auto; padding: 0; }
 
 	@media (max-width: 640px) {
 		.status-row { grid-template-columns: 1fr; }
@@ -294,6 +295,7 @@
 	@media (max-width: 400px) {
 		.maint-actions { grid-template-columns: 1fr; }
 	}
+	.maint-actions .btn { font-size: 13px; height: 32px; padding: 0 10px; }
 
 	/* ---------- gate (sign-in / change password) ---------- */
 	.gate {
@@ -448,17 +450,8 @@
 
 		<section id="section-maint" class="panel hidden">
 			<h2>Maintenance</h2>
-			<p class="hint">Resetting keeps bookmarks on the server. That slot's next sync only adds, never deletes.</p>
-			<div class="maint-actions">
-				<button id="btn-reset-slot1" class="btn danger" type="button">Reset Slot 1</button>
-				<button id="btn-reset-slot2" class="btn danger" type="button">Reset Slot 2</button>
-				<button id="btn-reset-slot3" class="btn danger" type="button">Reset Slot 3</button>
-				<button id="btn-reset-slot4" class="btn danger" type="button">Reset Slot 4</button>
-				<button id="btn-reset-slot5" class="btn danger" type="button">Reset Slot 5</button>
-				<button id="btn-reset-slot6" class="btn danger" type="button">Reset Slot 6</button>
-				<button id="btn-reset-slot7" class="btn danger" type="button">Reset Slot 7</button>
-				<button id="btn-reset-slot8" class="btn danger" type="button">Reset Slot 8</button>
-			</div>
+			<p class="hint">Reset removes the slot snapshot; the next sync only adds. Unbind releases the slot so another client can take it.</p>
+			<div class="maint-actions" id="maint-actions"></div>
 		</section>
 	</div>
 
@@ -564,14 +557,7 @@
 		treeMeta: document.getElementById("tree-meta"),
 		searchInput: document.getElementById("search-input"),
 		historyBody: document.getElementById("history-body"),
-		btnResetSlot1: document.getElementById("btn-reset-slot1"),
-		btnResetSlot2: document.getElementById("btn-reset-slot2"),
-		btnResetSlot3: document.getElementById("btn-reset-slot3"),
-		btnResetSlot4: document.getElementById("btn-reset-slot4"),
-		btnResetSlot5: document.getElementById("btn-reset-slot5"),
-		btnResetSlot6: document.getElementById("btn-reset-slot6"),
-		btnResetSlot7: document.getElementById("btn-reset-slot7"),
-		btnResetSlot8: document.getElementById("btn-reset-slot8"),
+		maintActions: document.getElementById("maint-actions"),
 		btnExportJson: document.getElementById("btn-export-json"),
 		btnExportHtml: document.getElementById("btn-export-html"),
 		toast: document.getElementById("toast")
@@ -777,13 +763,13 @@
 	function formatTime(iso) {
 		if (!iso) return "never";
 		var d = new Date(iso);
-		return isNaN(d.getTime()) ? iso : d.toLocaleString();
+		return isNaN(d.getTime()) ? iso : d.toLocaleString([], { hour12: false });
 	}
 
 	function formatShort(iso) {
 		if (!iso) return "\u2014";
 		var d = new Date(iso);
-		return isNaN(d.getTime()) ? iso : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+		return isNaN(d.getTime()) ? iso : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 	}
 
 	function relTime(iso) {
@@ -810,6 +796,7 @@
 
 	function renderStatus(data) {
 		el.statusRow.textContent = "";
+        renderMaintActions(data.slots || {});
 		var stats = [];
 		var slotKeys = Object.keys(data.slots || {}).sort();
 		var mergedAdded = false;
@@ -850,6 +837,29 @@
 			el.statusRow.appendChild(box);
 		});
 	}
+	function renderMaintActions(slots) {
+		el.maintActions.textContent = "";
+		var keys = Object.keys(slots).sort();
+		if (keys.length === 0) {
+			el.maintActions.appendChild(mk("div", "empty", "No active slots."));
+			return;
+		}
+		keys.forEach(function (key) {
+			var label = CLIENT_LABELS[key] || key;
+
+			var resetBtn = mk("button", "btn danger", "Reset " + label);
+			resetBtn.type = "button";
+			resetBtn.addEventListener("click", function () { resetBrowser(key); });
+			el.maintActions.appendChild(resetBtn);
+
+			var unbindBtn = mk("button", "btn neutral", "Unbind " + label);
+			unbindBtn.type = "button";
+			unbindBtn.disabled = !slots[key].client_id;
+			unbindBtn.addEventListener("click", function () { unbindSlot(key); });
+			el.maintActions.appendChild(unbindBtn);
+		});
+	}
+
 	/* ---------- bookmark tree ---------- */
 
 	function safeHttp(url) {
@@ -1178,6 +1188,22 @@
 		downloadBlob(lines.join("\n") + "\n", "bookmarks-merged.html", "text/html");
 	}
 
+	function unbindSlot(browser) {
+		var label = CLIENT_LABELS[browser] || browser;
+		askConfirm(
+			"Unbind " + label + "?",
+			"The next client that syncs to this slot will become its owner.",
+			"Unbind"
+		).then(function (ok) {
+			if (!ok) return;
+			api("/slot/" + browser + "/unbind", { method: "POST" }).then(function (response) {
+				if (handleAuthFailure(response)) return;
+				if (response.status === 200) { showToast(label + " unbound"); loadStatus(); }
+				else showToast(errorText(response.status), true);
+			});
+		});
+	}
+
 	/* ---------- loading ---------- */
 
 	function loadStatus() {
@@ -1291,14 +1317,6 @@
 	el.btnLogout.addEventListener("click", clearPasswordAndShowLogin);
 	el.btnChangePassword.addEventListener("click", openChangePasswordModal);
 	el.searchInput.addEventListener("input", function () { applySearch(el.searchInput.value); });
-	el.btnResetSlot1.addEventListener("click", function () { resetBrowser("slot1"); });
-	el.btnResetSlot2.addEventListener("click", function () { resetBrowser("slot2"); });
-	el.btnResetSlot3.addEventListener("click", function () { resetBrowser("slot3"); });
-	el.btnResetSlot4.addEventListener("click", function () { resetBrowser("slot4"); });
-	el.btnResetSlot5.addEventListener("click", function () { resetBrowser("slot5"); });
-	el.btnResetSlot6.addEventListener("click", function () { resetBrowser("slot6"); });
-	el.btnResetSlot7.addEventListener("click", function () { resetBrowser("slot7"); });
-	el.btnResetSlot8.addEventListener("click", function () { resetBrowser("slot8"); });
 	el.btnExportJson.addEventListener("click", exportJson);
 	el.btnExportHtml.addEventListener("click", exportHtml);
 
