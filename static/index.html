@@ -818,6 +818,12 @@
 				box.appendChild(mk("div", "stat-comment", s.d.comment));
 			}
 
+			if (!s.browser) {
+				var slotCount = Object.keys(data.slots || {}).length;
+				var slotsLine = slotCount === 1 ? "1 slot" : slotCount + " slots";
+				box.appendChild(mk("div", "stat-comment", slotsLine));
+			}
+
 			var label;
 			if (!s.d.updated_at) {
 				label = s.browser ? "Never synced" : "No changes yet";
