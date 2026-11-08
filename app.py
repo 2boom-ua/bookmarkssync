@@ -138,7 +138,8 @@ def init_db():
 			CREATE TABLE IF NOT EXISTS slots (
 				id TEXT PRIMARY KEY,
 				comment TEXT NOT NULL,
-				client_id TEXT
+				client_id TEXT,
+				browser_name TEXT
 			)
 			"""
 		)
@@ -634,6 +635,40 @@ def record_history(conn, canonical_tree, added_count, removed_count):
 	)
 
 
+HISTORY_DEBOUNCE_SECONDS = 120
+
+
+def record_history_debounced(conn, canonical_tree, added_count, removed_count):
+	row = conn.execute(
+		"SELECT id, added, removed, created_at FROM history ORDER BY id DESC LIMIT 1"
+	).fetchone()
+	now = datetime.now(timezone.utc)
+	merge = False
+	if row is not None:
+		try:
+			last_created = datetime.strptime(row["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+			if (now - last_created).total_seconds() < HISTORY_DEBOUNCE_SECONDS:
+				merge = True
+		except Exception:
+			merge = False
+
+	if merge:
+		prev_added = row["added"] if row["added"] is not None else 0
+		prev_removed = row["removed"] if row["removed"] is not None else 0
+		conn.execute(
+			"UPDATE history SET tree_json = ?, added = ?, removed = ?, created_at = ? WHERE id = ?",
+			(
+				json.dumps(canonical_tree, ensure_ascii=False),
+				prev_added + added_count,
+				prev_removed + removed_count,
+				utc_now_iso(),
+				row["id"],
+			),
+		)
+	else:
+		record_history(conn, canonical_tree, added_count, removed_count)
+
+
 @app.route("/sync", methods=["POST"])
 @require_auth
 def sync_endpoint():
@@ -793,6 +828,9 @@ def sync_ack_endpoint():
 	comment = data.get("comment", "")
 	if not isinstance(comment, str):
 		return jsonify({"error": "bad_request", "detail": "comment must be a string"}), 400
+	browser_name = data.get("browser_name")
+	if browser_name is not None and not isinstance(browser_name, str):
+		return jsonify({"error": "bad_request", "detail": "browser_name must be a string or null"}), 400
 
 	with sync_lock:
 		conn = get_db()
@@ -836,7 +874,7 @@ def sync_ack_endpoint():
 					"updated_at = excluded.updated_at",
 					(json.dumps(pending_tree, ensure_ascii=False), utc_now_iso()),
 				)
-				record_history(conn, pending_tree, len(added_keys), len(removed_keys))
+				record_history_debounced(conn, pending_tree, len(added_keys), len(removed_keys))
 
 			conn.execute(
 				"INSERT INTO snapshots(browser, tree_json, updated_at) VALUES(?, ?, ?) "
@@ -846,11 +884,12 @@ def sync_ack_endpoint():
 			)
 			delete_pending(conn, browser)
 			conn.execute(
-				"INSERT INTO slots(id, comment, client_id) VALUES(?, ?, ?) "
+				"INSERT INTO slots(id, comment, client_id, browser_name) VALUES(?, ?, ?, ?) "
 				"ON CONFLICT(id) DO UPDATE SET "
 				"comment = excluded.comment, "
-				"client_id = COALESCE(slots.client_id, excluded.client_id)",
-				(browser, comment, client_id),
+				"client_id = COALESCE(slots.client_id, excluded.client_id), "
+				"browser_name = COALESCE(excluded.browser_name, slots.browser_name)",
+				(browser, comment, client_id, browser_name),
 			)
 			conn.execute("COMMIT")
 		except Exception:
@@ -938,13 +977,15 @@ def status_endpoint():
 			continue
 		count = len(flatten_entries_only(snapshot_tree))
 		row = conn.execute(
-			"SELECT comment, client_id FROM slots WHERE id = ?", (browser,)
+			"SELECT comment, client_id, browser_name FROM slots WHERE id = ?", (browser,)
 		).fetchone()
 		comment = row["comment"] if row is not None else ""
 		client_id = row["client_id"] if row is not None else None
+		browser_name = row["browser_name"] if row is not None else None
 		response["slots"][browser] = {
 			"comment": comment,
 			"client_id": client_id,
+			"browser_name": browser_name,
 			"updated_at": snapshot_updated,
 			"count": count,
 		}
