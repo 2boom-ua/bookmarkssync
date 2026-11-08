@@ -38,7 +38,8 @@ description of the validation failure:
 | 405 | `method_not_allowed` | Wrong HTTP method. |
 | 409 | `mass_delete_blocked` | Sync refused because it would delete too much. |
 | 409 | `sync_id_mismatch` | The `sync_id` does not match the pending record. |
-| 413 | `payload_too_large` | Body exceeds 10 MB. |
+| 409 | `slot_in_use` | Another client is already bound to this slot. |
+| 413 | `payload_too_large` | Body exceeds 10 MB. ||
 | 429 | `too_many_attempts` | Rate limit triggered. `Retry-After` header is set. |
 | 500 | `internal_error` | Unexpected server error. |
 
@@ -51,13 +52,19 @@ When `429` is returned, the response includes `Retry-After: 300` (seconds).
 The server has eight slots: `slot1` … `slot8`. A slot is a server-side
 channel for one browser profile. It is not a browser name.
 
-Every slot may have an optional **comment** — a free-form string, usually
-the browser account email. The comment is shown in the web UI under the
-slot label and does not affect syncing.
+Every slot may have:
 
-Slots are created lazily: the first `/sync/ack` (or `POST /slots/<slot>`)
-for a slot creates its row in the `slots` table. A slot without a snapshot
-does not appear in `/status`.
+- **comment** — free-form string, usually the browser account email.
+- **client_id** — 16 hex characters, a per-client binding.
+- **browser_name** — detected browser (`chrome`, `edge`, `brave`, `opera`,
+  `firefox`, `vivaldi`, `arc`, `yandex`, `samsung`, `chromium`, `other`).
+
+`comment` and `browser_name` do not affect syncing. `client_id` enforces
+"one client per slot": once a slot is bound to a `client_id`, another
+client that tries to sync to the same slot receives `409 slot_in_use`.
+
+A slot is created lazily on the first `/sync/ack` for that slot. A slot
+without a snapshot does not appear in `/status`.
 
 ---
 
@@ -222,7 +229,9 @@ Confirms that the client has applied the changes from a previous `/sync`.
 {
   "browser": "slot1",
   "sync_id": "b7c3f1e2-...",
-  "comment": "user@example.com"
+  "client_id": "a2f386d1e1978337",
+  "comment": "user@example.com",
+  "browser_name": "chrome"
 }
 ```
 
@@ -232,7 +241,9 @@ Confirms that the client has applied the changes from a previous `/sync`.
 |---|---|---|
 | `browser` | string | Slot identifier. |
 | `sync_id` | string | Value returned by the preceding `/sync`. |
+| `client_id` | string | **Required.** 16 hex characters. Binds the slot to this client. |
 | `comment` | string | Optional. Slot comment, usually the browser account email. An empty string is allowed. Non-string values are rejected with `400`. |
+| `browser_name` | string | Optional. Detected browser: `chrome`, `edge`, `brave`, `opera`, `firefox`, `vivaldi`, `arc`, `yandex`, `samsung`, `chromium`, `other`. Non-string values are rejected with `400`. |
 
 **Response**
 
@@ -242,22 +253,28 @@ Confirms that the client has applied the changes from a previous `/sync`.
 
 On success:
 
-- If the canonical tree changed, a new version is written to `history`.
+- If the canonical tree changed, a version is written to `history`.
+- History entries created within the last 120 seconds are merged into the
+  previous entry (`added` and `removed` are summed, `created_at` is updated).
 - The pending tree becomes the new canonical tree.
 - The snapshot for the slot is updated to what the client reported.
-- The `slots` row for this slot is upserted with the supplied `comment`.
+- The `slots` row for this slot is upserted with `comment`, `client_id`,
+  and `browser_name`.
 - The pending record is deleted.
 
-The comment is written even when the canonical tree did not change, so a
-comment update on its own is valid.
+`comment` and `browser_name` are written even when the canonical tree did
+not change.
 
 **Errors**
 
-- `400 bad_request` for invalid body, or a non-string `comment`.
+- `400 bad_request` for invalid body, a non-string `comment`, a non-string
+  `browser_name`, or a missing/empty `client_id`.
 - `401 unauthorized`.
 - `403 password_change_required`.
 - `409 sync_id_mismatch` when the `sync_id` does not match the pending
-  record for the slot (for example, an outdated client).
+  record for the slot.
+- `409 slot_in_use` when the slot is already bound to a different
+  `client_id`. Use `POST /slot/<slot>/unbind` to release it.
 
 ---
 
@@ -326,13 +343,10 @@ slot that has a snapshot.
   "slots": {
     "slot1": {
       "comment": "user@example.com",
+      "client_id": "a2f386d1e1978337",
+      "browser_name": "chrome",
       "count": 54,
       "updated_at": "2026-09-25T17:59:00Z"
-    },
-    "slot2": {
-      "comment": "",
-      "count": 54,
-      "updated_at": "2026-09-25T17:58:00Z"
     }
   }
 }
@@ -342,15 +356,15 @@ slot that has a snapshot.
   counted.
 - `updated_at` is ISO 8601 in UTC with a trailing `Z`, or `null` when the
   canonical tree is empty.
-- `slots` contains only slots that have a snapshot. Slots without a
-  snapshot are absent.
-- `comment` is a string. It is `""` when no comment has been stored for the
-  slot.
+- `slots` contains only slots that have a snapshot.
+- `client_id` is `null` if the slot has no binding.
+- `comment` is `""` when no comment has been stored.
+- `browser_name` is `null` when not stored.
 
 ### `GET /history`
 
-Returns the most recent versions of the canonical tree. The number of
-versions kept is set by `HISTORY_LIMIT` in `app.py`.
+Returns the most recent versions of the canonical tree. Versions created
+within 120 seconds of each other are merged into one entry.
 
 **Response**
 
@@ -361,8 +375,8 @@ versions kept is set by `HISTORY_LIMIT` in `app.py`.
 ]
 ```
 
-`added` and `removed` are counts of bookmarks (by key) between this version
-and the previous one. For the oldest stored version they are `null`.
+`added` and `removed` are cumulative counts for the merged entry. For the
+oldest stored version they are `null`.
 
 Order: newest first.
 
@@ -403,13 +417,30 @@ the comment via `/sync/ack`.
 
 ## Maintenance
 
-### `POST /reset/<browser>`
+### `POST /slot/<browser>/unbind`
+
+Clears the `client_id` of a slot. The next `/sync/ack` from any client will
+rebind the slot to that client.
+
+**Path parameter**
+
+- `<browser>` — slot identifier.
+
+**Response**
+
+```json
+{"status": "ok"}
+```
+
+**Errors**
+
+400 bad_request when <browser> is not a valid slot.
 
 Deletes the snapshot for a slot. The canonical tree and history are not
 touched. The next `/sync` from that slot is treated as a first-time sync:
 every bookmark in the client's tree is added, nothing is removed.
 
-The slot comment is preserved.
+The slot comment, `client_id`, and `browser_name` are preserved.
 
 **Path parameter**
 
@@ -509,6 +540,7 @@ header. It is not applied to `/health`, `/`, or `/auth/status`.
 | Request body | 10 MB | Enforced by the server and by nginx. |
 | Tree depth | 50 | Each node is checked. |
 | History versions | set by `HISTORY_LIMIT` in `app.py` | Oldest versions are removed when a new one is written. |
+| History debounce | 120 seconds | Entries created within 120 seconds are merged. |
 | Password length | minimum 12 characters | Enforced by `/auth/change`. |
 
 ---
