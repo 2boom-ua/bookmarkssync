@@ -146,8 +146,9 @@
 		border: 1px solid var(--line);
 		border-radius: 8px;
 	}
-	.stat-label { font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; color: var(--ink-2); }
+	.stat-label { font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.02em; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
 	.stat-label.merged-label { color: var(--accent); }
+	.browser-icon { display: inline-block; vertical-align: middle; }
 	.stat-num { font-size: 26px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
 	.stat-comment { font-size: 13px; color: var(--ink-2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600;}
 	.stat-time { font-size: 13px; color: var(--ink-2); }
@@ -811,6 +812,15 @@
 			if (s.key === "merged") {
 				labelRow.classList.add("merged-label");
 			}
+			if (s.browser) {
+				var iconName = s.d.browser_name || "noname";
+				var icon = mk("img", "browser-icon");
+				icon.src = "/static/" + iconName + ".svg";
+				icon.alt = "";
+				icon.width = 14;
+				icon.height = 14;
+				labelRow.appendChild(icon);
+			}
 			box.appendChild(labelRow);
 			box.appendChild(mk("div", "stat-num", fmtNum(s.d.count)));
 
@@ -828,7 +838,7 @@
 			if (!s.d.updated_at) {
 				label = s.browser ? "Never synced" : "No changes yet";
 			} else {
-				label = (s.browser ? "Last synced " : "Updated ") + relTime(s.d.updated_at);
+				label = (s.browser ? "Last synced " : "Updated ") + formatShort(s.d.updated_at);
 			}
 			var time = mk("div", "stat-time", label);
 			if (s.d.updated_at) time.title = formatTime(s.d.updated_at);
@@ -1242,10 +1252,13 @@
 	}
 
 	function pollStatus() {
+		console.log("[poll] tick, has password:", !!state.password);
 		if (!state.password) return;
 		api("/status").then(function (response) {
+			console.log("[poll] status", response.status);
 			if (handleAuthFailure(response)) return;
 			if (response.status !== 200) return;
+			console.log("[poll] changed:", statusChanged(response.data));
 			if (statusChanged(response.data)) {
 				state.lastUpdated = snapshotTimes(response.data);
 				renderStatus(response.data);
