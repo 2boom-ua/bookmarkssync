@@ -7,7 +7,7 @@
 Self-hosted server that merges bookmarks from multiple browser profiles
 ("slots") into one canonical set and keeps every client in sync. Includes a
 web UI for status, browsing, search, version history, and rollback, plus a
-browser extension for Chrome and Edge (Manifest V3).
+browser extension for Chromium-based browsers (Manifest V3).
 
 ---
 
@@ -30,6 +30,7 @@ bookmarks-sync/
 ├── static/
 │   ├── index.html
 │   └── favicon.svg
+│   └── *.svg (browser icons)
 ├── bookmarks-sync.service
 └── README.md
 ```
@@ -262,7 +263,19 @@ eight slots, `slot1` … `slot8`; the web UI shows them as **Slot 1** …
 **Slot 8**.
 
 A slot is **not** a browser name. It does not matter whether the client is
-Chrome or Edge; what matters is that each client has its own slot.
+Chrome, Edge, Brave, or Opera; what matters is that each client has its own
+slot.
+
+Each slot stores:
+
+- **comment** — free-form string, usually the browser account email.
+- **client_id** — 16 hex characters, a per-client binding.
+- **browser_name** — detected browser (`chrome`, `edge`, `brave`, `opera`,
+  `firefox`, `vivaldi`, `arc`, `yandex`, `samsung`, `chromium`, `other`).
+
+`client_id` enforces "one client per slot": once bound, another client
+that tries to sync to the same slot receives `409 slot_in_use`. Use
+**Unbind** in the web UI to release the slot.
 
 ### When one slot is enough
 
@@ -289,29 +302,22 @@ slot, and the server merges them into one canonical tree.
 
 ### Why two clients must not share one slot
 
-A slot is designed for **one client**. If two clients use the same slot:
-
-- every `/sync` overwrites the slot snapshot with that client's tree;
-- the server sees the difference between the two trees as deletions;
-- bookmarks that exist on one client but not on the other are **deleted**
-  from both;
-- the result is chaotic add/remove cycles and lost bookmarks.
-
-If you are about to install the extension on a second computer with the
-same Chrome account, ask yourself: **why?** Chrome already syncs
-bookmarks. The extension only adds value when you need cross-browser sync,
-a server-side backup, or version history.
+A slot is designed for **one client**. If two clients use the same slot,
+the server sees each tree as a deletion of the other's bookmarks. Since
+`client_id` is enforced, the second client receives `409 slot_in_use` and
+must be unbound first.
 
 ---
 
 ## 12. Browser extension
 
 The extension lives in a separate directory. It is a Manifest V3 extension
-that works in Chrome and Edge.
+that works in Chromium-based browsers (Chrome, Edge, Brave, Opera,
+Chromium, Vivaldi, Arc, Yandex, Samsung Internet).
 
 To install it:
 
-1. Open `chrome://extensions` or `edge://extensions`.
+1. Open `chrome://extensions` (or the equivalent page in your browser).
 2. Enable **Developer mode**.
 3. Click **Load unpacked** and choose the extension directory.
 4. Open the extension popup and enter:
@@ -322,10 +328,15 @@ To install it:
    - Enable **Automatic sync**
 5. Click **Save**, then **Sync now**.
 
-The extension sends the browser account email (via
-`chrome.identity.getProfileUserInfo`) as the slot **comment**. The comment is
-shown in the web UI under each slot. If the browser is not signed in, the
-comment is empty; this does not affect syncing.
+On the first `Save`, the extension:
+
+- generates a 16-character `client_id` and binds the slot to it;
+- reads the browser account email (via `chrome.identity.getProfileUserInfo`)
+  and sends it as the slot `comment`;
+- detects the browser from the user agent and sends it as `browser_name`.
+
+The slot then shows `Slot N`, the browser icon, the comment, and the last
+sync time in the web UI.
 
 ---
 
@@ -425,9 +436,16 @@ Wait 5 minutes or restart the service (`rate limit state is in memory`).
 This usually means the browser profile was reset or bookmarks were cleared
 locally. In the extension popup, click **Force sync** to confirm.
 
+**`409 slot_in_use`.** Another client is already bound to this slot. Open
+the web UI, find the slot in Maintenance, and click **Unbind**. Then
+**Save** and **Sync now** in the extension.
+
 **Slot comment is empty in the web UI.** The browser is not signed in, or
 the account is an on-premises account that does not expose an email. This
 does not affect syncing.
+
+**Browser icon shows Chrome instead of Chromium.** Chromium cannot be
+distinguished from Chrome by user agent. Chromium is treated as Chrome.
 
 ## License
 
