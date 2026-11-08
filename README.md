@@ -8,7 +8,8 @@ Self-hosted server that merges bookmarks from multiple browser profiles
 ("slots") into one canonical set and keeps every client in sync. Includes a
 web UI for status, browsing, search, version history, and rollback, plus a
 browser extension for Chromium-based browsers (Manifest V3).
-https://github.com/2boom-ua/bookmarkssync-ext
+
+See [the repository](https://github.com/2boom-ua/bookmarkssync-ext) for the browser extension.
 
 ---
 
