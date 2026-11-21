@@ -459,8 +459,13 @@ def flatten_entries_only(tree):
 def walk_entry(node, path, result):
 	title = node.get("title")
 	if "children" in node:
+		# Skip redundant folder with the same name as its root role
+		if len(path) == 1 and title == path[0]:
+			for child in node.get("children", []):
+				walk_entry(child, path, result)
+			return
 		for child in node.get("children", []):
-			walk_entry(child, path, result)
+			walk_entry(child, path + [title], result)
 		return
 	url = node.get("url")
 	folder_path = list(path)
@@ -797,6 +802,16 @@ def ensure_parents(flat_map, folder_path):
 			flat_map[key] = {
 				"folder_path": parent_path,
 				"title": name,
+				"url": None,
+			}
+	# Ensure the root folders themselves exist (create with empty parent path)
+	if folder_path:
+		role = folder_path[0]
+		key = make_key([], role, None)
+		if key not in flat_map:
+			flat_map[key] = {
+				"folder_path": [],
+				"title": role,
 				"url": None,
 			}
 
