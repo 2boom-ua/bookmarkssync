@@ -1090,6 +1090,24 @@ def reset_endpoint(browser):
 	return jsonify({"status": "ok"})
 
 
+@app.route("/reset/canonical", methods=["POST"])
+@require_auth
+def reset_canonical_endpoint():
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("BEGIN IMMEDIATE")
+			conn.execute("DELETE FROM canonical")
+			conn.execute("DELETE FROM history")
+			conn.execute("DELETE FROM pending")
+			conn.execute("COMMIT")
+		except Exception:
+			conn.execute("ROLLBACK")
+			raise
+	log.info("Canonical tree and history reset")
+	return jsonify({"status": "ok"})
+
+
 @app.route("/rollback/<int:history_id>", methods=["POST"])
 @require_auth
 def rollback_endpoint(history_id):
