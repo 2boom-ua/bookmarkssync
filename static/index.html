@@ -27,6 +27,8 @@
 		--add: #1B7A3D;
 		--del: #B3261E;
 		--warn: #8A5A00;
+		--orange: #D97706;
+		--orange-ink: #FFFFFF;
 
 		--sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 	}
@@ -49,6 +51,8 @@
 			--add: #5FBE81;
 			--del: #F09088;
 			--warn: #E0B45C;
+			--orange: #F59E0B;
+			--orange-ink: #FFFFFF;
 		}
 	}
 
@@ -124,6 +128,8 @@
 	.btn.danger:hover { opacity: 0.92; }
 	.btn.violet { background: var(--violet); color: var(--violet-ink); border-color: var(--violet); }
 	.btn.violet:hover { opacity: 0.92; }
+	.btn.orange { background: var(--orange); color: var(--orange-ink); border-color: var(--orange); }
+	.btn.orange:hover { opacity: 0.92; }
 	.btn.link { border: 0; background: none; color: var(--accent); padding: 0; height: auto; font-weight: 500; }
 	.btn.link:hover { text-decoration: underline; }
 
@@ -871,6 +877,12 @@
 			unbindBtn.addEventListener("click", function () { unbindSlot(key); });
 			el.maintActions.appendChild(unbindBtn);
 		});
+
+		var resetCanonicalBtn = mk("button", "btn orange", "Reset Merged");
+		resetCanonicalBtn.type = "button";
+		resetCanonicalBtn.style.gridColumn = "1 / -1";
+		resetCanonicalBtn.addEventListener("click", resetCanonical);
+		el.maintActions.appendChild(resetCanonicalBtn);
 	}
 
 	/* ---------- bookmark tree ---------- */
@@ -1302,6 +1314,21 @@
 		loadTree();
 		loadHistory();
 		startPolling();
+	}
+
+	function resetCanonical() {
+		askConfirm(
+			"Reset merged tree?",
+			"This will clear the merged bookmarks and history. All slots will need to sync again.",
+			"Reset"
+		).then(function (ok) {
+			if (!ok) return;
+			api("/reset/canonical", { method: "POST" }).then(function (response) {
+				if (handleAuthFailure(response)) return;
+				if (response.status === 200) { showToast("Merged tree reset"); loadAll(); }
+				else showToast(errorText(response.status), true);
+			});
+		});
 	}
 
 	function resetBrowser(browser) {
