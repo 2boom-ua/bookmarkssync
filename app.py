@@ -2,15 +2,17 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from functools import wraps
 
-from flask import Flask, g, jsonify, request, send_from_directory
+from flask import Flask, g, jsonify, request, send_from_directory, send_file
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -139,10 +141,13 @@ def init_db():
 				id TEXT PRIMARY KEY,
 				comment TEXT NOT NULL,
 				client_id TEXT,
-				browser_name TEXT
+				browser_name TEXT,
+				is_locked INTEGER DEFAULT 0
 			)
 			"""
 		)
+
+
 		conn.execute("COMMIT")
 	except Exception:
 		conn.execute("ROLLBACK")
@@ -559,6 +564,10 @@ def build_node(key, nodes, children):
 
 # Sync endpoints
 
+def is_slot_locked(conn, browser):
+	row = conn.execute("SELECT is_locked FROM slots WHERE id = ?", (browser,)).fetchone()
+	return row is not None and row["is_locked"] == 1
+
 
 def load_canonical(conn):
 	row = conn.execute(
@@ -674,6 +683,194 @@ def record_history_debounced(conn, canonical_tree, added_count, removed_count):
 		record_history(conn, canonical_tree, added_count, removed_count)
 
 
+@app.route("/maintenance/export_json", methods=["GET"])
+@require_auth
+def export_json_endpoint():
+	conn = get_db()
+	canonical_tree, canonical_updated = load_canonical(conn)
+	slots_data = {}
+	snapshots_data = {}
+	
+	for browser in ALLOWED_BROWSERS:
+		snapshot_tree, snapshot_updated = load_snapshot(conn, browser)
+		if snapshot_tree is not None:
+			snapshots_data[browser] = {"tree": snapshot_tree, "updated_at": snapshot_updated}
+		row = conn.execute("SELECT comment, client_id, browser_name FROM slots WHERE id = ?", (browser,)).fetchone()
+		if row is not None:
+			slots_data[browser] = {"comment": row["comment"], "client_id": row["client_id"], "browser_name": row["browser_name"]}
+	
+	history_rows = conn.execute("SELECT tree_json, added, removed, created_at FROM history ORDER BY id ASC").fetchall()
+	history_data = []
+	for row in history_rows:
+		history_data.append({"tree": json.loads(row["tree_json"]), "added": row["added"], "removed": row["removed"], "created_at": row["created_at"]})
+	
+	payload = {
+		"version": 1,
+		"exported_at": utc_now_iso(),
+		"canonical": {"tree": canonical_tree, "updated_at": canonical_updated},
+		"snapshots": snapshots_data,
+		"slots": slots_data,
+		"history": history_data,
+	}
+	
+	response = jsonify(payload)
+	response.headers["Content-Disposition"] = "attachment; filename=bookmarks-backup.json"
+	return response
+
+
+@app.route("/maintenance/reset_history", methods=["POST"])
+@require_auth
+def reset_history_endpoint():
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("BEGIN IMMEDIATE")
+			conn.execute("DELETE FROM history")
+			conn.execute("COMMIT")
+		except Exception:
+			conn.execute("ROLLBACK")
+			raise
+	log.info("History cleared")
+	return jsonify({"status": "ok"})
+
+
+@app.route("/maintenance/export_db", methods=["GET"])
+@require_auth
+def export_db_endpoint():
+	tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
+	tmp_path = tmp.name
+	tmp.close()
+	
+	try:
+		conn = get_db()
+		conn.execute("VACUUM INTO ?", (tmp_path,))
+		response = send_file(tmp_path, as_attachment=True, download_name="bookmarks-backup.db")
+		return response
+	finally:
+		if os.path.exists(tmp_path):
+			os.remove(tmp_path)
+
+
+@app.route("/maintenance/import_json", methods=["POST"])
+@require_auth
+def import_json_endpoint():
+	data = request.get_json(silent=True)
+	if not isinstance(data, dict):
+		return jsonify({"error": "bad_request", "detail": "body must be a JSON object"}), 400
+	
+	canonical = data.get("canonical")
+	if not isinstance(canonical, dict) or not isinstance(canonical.get("tree"), list):
+		return jsonify({"error": "bad_request", "detail": "invalid canonical tree"}), 400
+	
+	normalized, detail = validate_tree(canonical["tree"])
+	if normalized is None:
+		return jsonify({"error": "bad_request", "detail": detail[0] if detail else "invalid canonical tree"}), 400
+	
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("BEGIN IMMEDIATE")
+			conn.execute("DELETE FROM canonical")
+			conn.execute("DELETE FROM history")
+			conn.execute("DELETE FROM pending")
+			conn.execute("DELETE FROM snapshots")
+			
+			conn.execute(
+				"INSERT INTO canonical(id, tree_json, updated_at) VALUES(1, ?, ?)",
+				(json.dumps(normalized, ensure_ascii=False), utc_now_iso()),
+			)
+			
+			snapshots = data.get("snapshots", {})
+			if isinstance(snapshots, dict):
+				for browser, snap in snapshots.items():
+					if browser in ALLOWED_BROWSERS and isinstance(snap, dict) and isinstance(snap.get("tree"), list):
+						conn.execute(
+							"INSERT INTO snapshots(browser, tree_json, updated_at) VALUES(?, ?, ?) "
+							"ON CONFLICT(browser) DO UPDATE SET tree_json = excluded.tree_json, updated_at = excluded.updated_at",
+							(browser, json.dumps(snap["tree"], ensure_ascii=False), snap.get("updated_at") or utc_now_iso()),
+						)
+			
+			slots = data.get("slots", {})
+			if isinstance(slots, dict):
+				for browser, slot in slots.items():
+					if browser in ALLOWED_BROWSERS and isinstance(slot, dict):
+						conn.execute(
+							"INSERT INTO slots(id, comment, client_id, browser_name) VALUES(?, ?, ?, ?) "
+							"ON CONFLICT(id) DO UPDATE SET comment = excluded.comment, client_id = excluded.client_id, browser_name = excluded.browser_name",
+							(browser, slot.get("comment", ""), slot.get("client_id"), slot.get("browser_name")),
+						)
+			
+			history = data.get("history", [])
+			if isinstance(history, list):
+				for h in history[:HISTORY_LIMIT]:
+					if isinstance(h, dict) and isinstance(h.get("tree"), list):
+						conn.execute(
+							"INSERT INTO history(tree_json, added, removed, created_at) VALUES(?, ?, ?, ?)",
+							(json.dumps(h["tree"], ensure_ascii=False), h.get("added"), h.get("removed"), h.get("created_at") or utc_now_iso()),
+						)
+			
+			conn.execute("COMMIT")
+		except Exception:
+			conn.execute("ROLLBACK")
+			raise
+	
+	log.info("Imported JSON backup")
+	return jsonify({"status": "ok"})
+
+
+@app.route("/maintenance/import_db", methods=["POST"])
+@require_auth
+def import_db_endpoint():
+	if "file" not in request.files:
+		return jsonify({"error": "bad_request", "detail": "file is required"}), 400
+	
+	file = request.files["file"]
+	if not file.filename.endswith(".db"):
+		return jsonify({"error": "bad_request", "detail": "file must be a .db file"}), 400
+	
+	tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
+	tmp_path = tmp.name
+	tmp.close()
+	
+	try:
+		file.save(tmp_path)
+		
+		# Verify it's a valid SQLite database
+		check_conn = sqlite3.connect(tmp_path)
+		try:
+			check_conn.execute("SELECT 1 FROM sqlite_master LIMIT 1")
+		except Exception:
+			return jsonify({"error": "bad_request", "detail": "invalid sqlite file"}), 400
+		finally:
+			check_conn.close()
+		
+		db_path = get_db_path()
+		backup_path = db_path + ".bak"
+		shutil.copy2(db_path, backup_path)
+		shutil.copy2(tmp_path, db_path)
+		
+		log.info("Imported SQLite database. Restart required.")
+		return jsonify({"status": "ok", "detail": "restart_required"})
+	finally:
+		if os.path.exists(tmp_path):
+			os.remove(tmp_path)
+
+
+@app.route("/maintenance/vacuum", methods=["POST"])
+@require_auth
+def vacuum_endpoint():
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("VACUUM")
+		except Exception as e:
+			log.error("VACUUM failed: %s", e)
+			return jsonify({"error": "vacuum_failed"}), 500
+	log.info("Database vacuumed")
+	return jsonify({"status": "ok"})
+
+
+
 @app.route("/sync", methods=["POST"])
 @require_auth
 def sync_endpoint():
@@ -683,6 +880,8 @@ def sync_endpoint():
 	browser = data.get("browser")
 	if browser not in ALLOWED_BROWSERS:
 		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
+	if is_slot_locked(get_db(), browser):
+		return jsonify({"error": "slot_locked"}), 423
 	tree = data.get("tree")
 	if not isinstance(tree, list):
 		return jsonify({"error": "bad_request", "detail": "tree must be an array"}), 400
@@ -692,15 +891,15 @@ def sync_endpoint():
 	if normalized is None:
 		return jsonify({"error": "bad_request", "detail": detail[0] if detail else "invalid tree"}), 400
 
+	client_flat = flatten_entries_only(normalized)
+	client_roles = set(root.get("title") for root in normalized)
+
 	with sync_lock:
 		conn = get_db()
 		try:
 			conn.execute("BEGIN IMMEDIATE")
 			canonical_tree, canonical_updated = load_canonical(conn)
 			snapshot_tree, snapshot_updated = load_snapshot(conn, browser)
-
-			client_flat = flatten_entries_only(normalized)
-			client_roles = set(root.get("title") for root in normalized)
 
 			if snapshot_tree is None:
 				added_keys = list(client_flat.keys())
@@ -710,7 +909,6 @@ def sync_endpoint():
 				added_keys, removed_keys = diff_keys(snapshot_flat, client_flat)
 
 				# Do not treat roles missing from the client as deletions.
-				# Different browsers have different root folders.
 				removed_keys = [
 					k for k in removed_keys
 					if snapshot_flat[k]["folder_path"]
@@ -992,19 +1190,57 @@ def status_endpoint():
 			continue
 		count = len(flatten_entries_only(snapshot_tree))
 		row = conn.execute(
-			"SELECT comment, client_id, browser_name FROM slots WHERE id = ?", (browser,)
+			"SELECT comment, client_id, browser_name, is_locked FROM slots WHERE id = ?", (browser,)
 		).fetchone()
 		comment = row["comment"] if row is not None else ""
 		client_id = row["client_id"] if row is not None else None
 		browser_name = row["browser_name"] if row is not None else None
+		locked_val = row["is_locked"] if row is not None else 0
 		response["slots"][browser] = {
 			"comment": comment,
 			"client_id": client_id,
 			"browser_name": browser_name,
 			"updated_at": snapshot_updated,
 			"count": count,
+			"is_locked": bool(locked_val),
 		}
 	return jsonify(response)
+
+
+@app.route("/slot/<browser>/lock", methods=["POST"])
+@require_auth
+def lock_slot_endpoint(browser):
+	if browser not in ALLOWED_BROWSERS:
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("BEGIN IMMEDIATE")
+			conn.execute("UPDATE slots SET is_locked = 1 WHERE id = ?", (browser,))
+			conn.execute("COMMIT")
+		except Exception:
+			conn.execute("ROLLBACK")
+			raise
+	log.info("Slot locked: %s", browser)
+	return jsonify({"status": "ok"})
+
+
+@app.route("/slot/<browser>/unlock", methods=["POST"])
+@require_auth
+def unlock_slot_endpoint(browser):
+	if browser not in ALLOWED_BROWSERS:
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("BEGIN IMMEDIATE")
+			conn.execute("UPDATE slots SET is_locked = 0 WHERE id = ?", (browser,))
+			conn.execute("COMMIT")
+		except Exception:
+			conn.execute("ROLLBACK")
+			raise
+	log.info("Slot unlocked: %s", browser)
+	return jsonify({"status": "ok"})
 
 
 @app.route("/slots/<browser>", methods=["POST"])
