@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bookmarks Sync</title>
-<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}"/>
-    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+	<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+	<link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+	<link rel="manifest" href="/static/manifest.webmanifest">
 <style>
 	:root {
 		color-scheme: light dark;
@@ -65,12 +65,17 @@
 		line-height: 1.5;
 		color: var(--ink);
 		background: var(--bg);
+		display: flex;
+		flex-direction: column;
+		min-height: 100vh;
 	}
 
 	main {
 		max-width: 980px;
 		margin: 0 auto;
-		padding: 24px 20px 56px;
+		padding: 24px 20px 16px;
+		flex: 1; /* This pushes the footer to the bottom */
+		width: 100%;
 	}
 
 	.sr-only {
@@ -103,7 +108,7 @@
 	/* ---------- buttons ---------- */
 	.btn {
 		font: inherit;
-		font-size: 14px;
+		font-size: 13.5px;
 		font-weight: 500;
 		height: 36px;
 		padding: 0 14px;
@@ -168,7 +173,8 @@
 	/* ---------- layout ---------- */
 	.layout {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 300px;
+		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+        /* grid-template-columns: minmax(0, calc(66.666% - 4px)) minmax(0, calc(33.333% - 4px)); */
 		gap: 20px;
 		align-items: start;
 	}
@@ -204,7 +210,7 @@
 	}
 	.export-note {
 		margin: 0;
-		font-size: 13px;
+		font-size: 12.5px;
 		color: var(--ink-2);
 	}
 	.export-actions {
@@ -215,7 +221,7 @@
 	.export-actions .btn {
 		height: 32px;
 		padding: 0 14px;
-		font-size: 13px;
+		font-size: 12.5px;
 	}
 	@media (max-width: 640px) {
 		.export-row {
@@ -285,7 +291,7 @@
 	.empty { color: var(--ink-2); padding: 12px 4px; }
 
 	/* ---------- history ---------- */
-	.hint { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+	.hint { margin: 0 0 10px; font-size: 12.5px; color: var(--ink-2); }
 	table { width: 100%; border-collapse: collapse; }
 	th { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--ink-2); padding: 5px 4px; border-bottom: 1px solid var(--line); }
 	td { padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
@@ -298,11 +304,38 @@
 	.chg .none { color: var(--ink-2); }
 
 	/* ---------- maintenance ---------- */
-	.maint-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+	.maint-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+	@media (max-width: 600px) {
+		.maint-actions { grid-template-columns: 1fr 1fr; }
+	}
 	@media (max-width: 400px) {
 		.maint-actions { grid-template-columns: 1fr; }
 	}
-	.maint-actions .btn { font-size: 13px; height: 32px; padding: 0 10px; }
+	.maint-actions .btn {font-size: 12.5px; height: 32px; padding: 0 4px; }
+    .maint-actions .backup-btn { grid-column: span 1; }
+	/* Force two columns for backup row */
+	.maint-actions .backup-row { display: contents; }
+	
+	.maint-divider {
+		grid-column: 1 / -1;
+		height: 1px;
+		background: var(--line);
+		margin: 8px 0 4px;
+	}
+	.maint-subtitle {
+		grid-column: 1 / -1;
+		font-size: 12px;
+		font-weight: 600;
+		color: var(--ink-2);
+		margin-top: 4px;
+	}
+	.maint-note {
+		grid-column: 1 / -1;
+		font-size: 12.5px;
+		color: var(--ink-2);
+		margin-bottom: 4px;
+	}
+	#import-file-input { display: none; }
 
 	/* ---------- gate (sign-in / change password) ---------- */
 	.gate {
@@ -367,17 +400,19 @@
 
 	/* ---------- footer ---------- */
 	.footer {
-		position: fixed;
-		bottom: 0;
-		left: 0;
-		width: 100%;
+		/* position: fixed; */
+		/* bottom: 0; */
+		/* left: 0; */
+		/* width: 100%; */
 		text-align: center;
 		height: 24px;
 		font-size: 12px;
 		font-weight: 300;
 		color: var(--mfooter);
 		opacity: 0.9;
+		margin-top: 12px;
 	}
+    
 	.footer strong {
 		font-weight: 600;
 	}
@@ -458,8 +493,9 @@
 
 		<section id="section-maint" class="panel hidden">
 			<h2>Maintenance</h2>
-			<p class="hint">Reset removes the slot snapshot; the next sync only adds. Unbind releases the slot so another client can take it.</p>
+			<p class="hint">Reset removes the slot snapshot; the next sync only adds. Unbind(drop) releases the slot so another client can take it.</p>
 			<div class="maint-actions" id="maint-actions"></div>
+			<input type="file" id="import-file-input" accept=".json,.db">
 		</section>
 	</div>
 
@@ -568,6 +604,7 @@
 		maintActions: document.getElementById("maint-actions"),
 		btnExportJson: document.getElementById("btn-export-json"),
 		btnExportHtml: document.getElementById("btn-export-html"),
+		importFileInput: document.getElementById("import-file-input"),
 		toast: document.getElementById("toast")
 	};
 
@@ -589,25 +626,56 @@
 		toastTimer = setTimeout(function () { el.toast.classList.remove("show"); }, 3000);
 	}
 
-	function askConfirm(title, message, okLabel) {
+	function askConfirm(title, message, okLabel, requireRestoreWord) {
 		return new Promise(function (resolve) {
 			el.confirmTitle.textContent = title;
 			el.confirmMsg.textContent = message;
 			el.confirmOk.textContent = okLabel || "OK";
 			el.confirmModal.classList.remove("hidden");
+			
+			var oldInput = document.getElementById("confirm-restore-input");
+			if (oldInput) oldInput.remove();
+			var restoreInput = null;
+			
+			if (requireRestoreWord) {
+				restoreInput = document.createElement("input");
+				restoreInput.type = "text";
+				restoreInput.id = "confirm-restore-input";
+				restoreInput.placeholder = "Type RESTORE";
+				restoreInput.style.width = "100%";
+				restoreInput.style.marginBottom = "12px";
+				restoreInput.style.padding = "8px";
+				restoreInput.style.boxSizing = "border-box";
+				restoreInput.style.border = "1px solid var(--line)";
+				restoreInput.style.borderRadius = "6px";
+				restoreInput.style.background = "var(--bg)";
+				restoreInput.style.color = "var(--ink)";
+				el.confirmMsg.parentNode.insertBefore(restoreInput, el.confirmMsg.nextSibling);
+				el.confirmOk.disabled = true;
+				restoreInput.addEventListener("input", function () {
+					el.confirmOk.disabled = restoreInput.value !== "RESTORE";
+				});
+			} else {
+				el.confirmOk.disabled = false;
+			}
+			
 			el.confirmOk.focus();
+			if (restoreInput) restoreInput.focus();
+			
 			function cleanup(result) {
 				el.confirmModal.classList.add("hidden");
+				el.confirmOk.disabled = false;
+				if (restoreInput) restoreInput.remove();
 				el.confirmOk.removeEventListener("click", onOk);
 				el.confirmCancel.removeEventListener("click", onCancel);
 				document.removeEventListener("keydown", onKey);
 				resolve(result);
 			}
-			function onOk() { cleanup(true); }
+			function onOk() { if (!el.confirmOk.disabled) cleanup(true); }
 			function onCancel() { cleanup(false); }
 			function onKey(e) {
 				if (e.key === "Escape") cleanup(false);
-				else if (e.key === "Enter") cleanup(true);
+				else if (e.key === "Enter" && !el.confirmOk.disabled) cleanup(true);
 			}
 			el.confirmOk.addEventListener("click", onOk);
 			el.confirmCancel.addEventListener("click", onCancel);
@@ -827,6 +895,14 @@
 				icon.width = 14;
 				icon.height = 14;
 				labelRow.appendChild(icon);
+				
+				if (s.d.is_locked) {
+					var lockIcon = mk("span", "lock-icon", "🔒");
+					lockIcon.title = "Slot is locked";
+					lockIcon.style.fontSize = "12px";
+					lockIcon.style.marginLeft = "4px";
+					labelRow.appendChild(lockIcon);
+				}
 			}
 			box.appendChild(labelRow);
 			box.appendChild(mk("div", "stat-num", fmtNum(s.d.count)));
@@ -856,6 +932,152 @@
 			el.statusRow.appendChild(box);
 		});
 	}
+    
+	function exportJsonBackup() {
+		api("/maintenance/export_json").then(function (response) {
+			if (handleAuthFailure(response)) return;
+			if (response.status === 200) {
+				downloadBlob(JSON.stringify(response.data, null, 2), "bookmarks-backup.json", "application/json");
+				showToast("Server JSON backup exported");
+			} else {
+				showToast(errorText(response.status), true);
+			}
+		});
+	}
+
+	function exportDbBackup() {
+		showToast("Preparing database backup...");
+		// Use fetch directly for blob response
+		fetch("/maintenance/export_db", {
+			headers: { "Authorization": "Bearer " + state.password }
+		}).then(function (response) {
+			if (!response.ok) throw new Error("HTTP " + response.status);
+			return response.blob();
+		}).then(function (blob) {
+			var url = URL.createObjectURL(blob);
+			var a = document.createElement("a");
+			a.href = url;
+			a.download = "bookmarks-backup.db";
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+			URL.revokeObjectURL(url);
+			showToast("Server SQLite backup exported");
+		}).catch(function (e) {
+			showToast("Export failed: " + e.message, true);
+		});
+	}
+
+	function triggerImport() {
+		el.importFileInput.value = "";
+		el.importFileInput.click();
+	}
+
+	function handleImportFile(event) {
+		var file = event.target.files[0];
+		if (!file) return;
+		var isJson = file.name.endsWith(".json");
+		var isDb = file.name.endsWith(".db");
+		if (!isJson && !isDb) {
+			showToast("Only .json or .db files are allowed", true);
+			return;
+		}
+
+		askConfirm(
+			"Restore from backup?",
+			"This will overwrite the current merged tree, slots, and history.\nType RESTORE to confirm.",
+			"Restore",
+			true // prompt for RESTORE word
+		).then(function (ok) {
+			if (!ok) return;
+			showToast("Importing...");
+			var formData = new FormData();
+			if (isDb) {
+				formData.append("file", file);
+				fetch("/maintenance/import_db", {
+					method: "POST",
+					headers: { "Authorization": "Bearer " + state.password },
+					body: formData
+				}).then(function (r) { return r.json(); }).then(function (data) {
+					if (data.status === "ok") {
+						showToast("Database imported. Please restart the server service.");
+						setTimeout(function () { window.location.reload(); }, 3000);
+					} else {
+						showToast("Import failed: " + (data.detail || data.error), true);
+					}
+				}).catch(function (e) { showToast("Import failed", true); });
+			} else {
+				file.text().then(function (text) {
+					try {
+						var payload = JSON.parse(text);
+						return api("/maintenance/import_json", { method: "POST", body: payload });
+					} catch (e) {
+						throw new Error("Invalid JSON file");
+					}
+				}).then(function (response) {
+					if (handleAuthFailure(response)) return;
+					if (response.status === 200) {
+						showToast("JSON backup imported");
+						loadAll();
+					} else {
+						showToast("Import failed: " + (response.data.detail || response.data.error), true);
+					}
+				}).catch(function (e) {
+					showToast("Import failed: " + e.message, true);
+				});
+			}
+		});
+	}
+
+	function vacuumDb() {
+		askConfirm(
+			"Vacuum database?",
+			"This will compact the database file. Syncs will be paused briefly.",
+			"Vacuum"
+		).then(function (ok) {
+			if (!ok) return;
+			api("/maintenance/vacuum", { method: "POST" }).then(function (response) {
+				if (handleAuthFailure(response)) return;
+				if (response.status === 200) {
+					showToast("Database vacuumed");
+				} else {
+					showToast(errorText(response.status), true);
+				}
+			});
+		});
+	}
+    
+	function resetHistory() {
+		askConfirm(
+			"Clear version history?",
+			"This will remove all saved versions. The current merged tree and slots will remain.",
+			"Clear"
+		).then(function (ok) {
+			if (!ok) return;
+			api("/maintenance/reset_history", { method: "POST" }).then(function (response) {
+				if (handleAuthFailure(response)) return;
+				if (response.status === 200) { showToast("History cleared"); loadHistory(); }
+				else showToast(errorText(response.status), true);
+			});
+		});
+	}
+    
+	function lockSlot(browser) {
+		api("/slot/" + browser + "/lock", { method: "POST" }).then(function (response) {
+			if (handleAuthFailure(response)) return;
+			if (response.status === 200) { showToast("Slot locked"); loadStatus(); }
+			else showToast(errorText(response.status), true);
+		});
+	}
+
+	function unlockSlot(browser) {
+		api("/slot/" + browser + "/unlock", { method: "POST" }).then(function (response) {
+			if (handleAuthFailure(response)) return;
+			if (response.status === 200) { showToast("Slot unlocked"); loadStatus(); }
+			else showToast(errorText(response.status), true);
+		});
+	}
+    
 	function renderMaintActions(slots) {
 		el.maintActions.textContent = "";
 		var keys = Object.keys(slots).sort();
@@ -865,17 +1087,30 @@
 		}
 		keys.forEach(function (key) {
 			var label = CLIENT_LABELS[key] || key;
+			var isLocked = !!slots[key].is_locked;
 
 			var resetBtn = mk("button", "btn danger", "Reset " + label);
 			resetBtn.type = "button";
 			resetBtn.addEventListener("click", function () { resetBrowser(key); });
 			el.maintActions.appendChild(resetBtn);
 
-			var unbindBtn = mk("button", "btn neutral", "Unbind " + label);
+			var unbindBtn = mk("button", "btn neutral", "Drop " + label);
 			unbindBtn.type = "button";
 			unbindBtn.disabled = !slots[key].client_id;
 			unbindBtn.addEventListener("click", function () { unbindSlot(key); });
 			el.maintActions.appendChild(unbindBtn);
+
+			if (isLocked) {
+				var unlockBtn = mk("button", "btn success", "Unlock " + label);
+				unlockBtn.type = "button";
+				unlockBtn.addEventListener("click", function () { unlockSlot(key); });
+				el.maintActions.appendChild(unlockBtn);
+			} else {
+				var lockBtn = mk("button", "btn neutral", "Lock " + label);
+				lockBtn.type = "button";
+				lockBtn.addEventListener("click", function () { lockSlot(key); });
+				el.maintActions.appendChild(lockBtn);
+			}
 		});
 
 		var resetCanonicalBtn = mk("button", "btn orange", "Reset Merged");
@@ -883,8 +1118,48 @@
 		resetCanonicalBtn.style.gridColumn = "1 / -1";
 		resetCanonicalBtn.addEventListener("click", resetCanonical);
 		el.maintActions.appendChild(resetCanonicalBtn);
-	}
 
+		var resetHistoryBtn = mk("button", "btn neutral", "Clear History");
+		resetHistoryBtn.type = "button";
+		resetHistoryBtn.style.gridColumn = "1 / -1";
+		resetHistoryBtn.addEventListener("click", resetHistory);
+		el.maintActions.appendChild(resetHistoryBtn);
+
+		el.maintActions.appendChild(mk("div", "maint-divider"));
+		var backupTitle = mk("h2", "", "Backup & Restore");
+		backupTitle.style.gridColumn = "1 / -1";
+		//backupTitle.style.marginTop = "12px";
+		el.maintActions.appendChild(backupTitle);
+		el.maintActions.appendChild(mk("div", "maint-note", "Backup saves the server state. Restore overwrites it. Vacuum compacts the database file."));
+
+		var backupGrid = mk("div", "backup-grid");
+		backupGrid.style.display = "grid";
+		backupGrid.style.gridTemplateColumns = "1fr 1fr";
+		backupGrid.style.gap = "8px";
+		backupGrid.style.gridColumn = "1 / -1";
+
+		var exportJsonBtn = mk("button", "btn violet", "Backup JSON");
+		exportJsonBtn.type = "button";
+		exportJsonBtn.addEventListener("click", exportJsonBackup);
+		backupGrid.appendChild(exportJsonBtn);
+
+		var exportDbBtn = mk("button", "btn violet", "Backup SQLite");
+		exportDbBtn.type = "button";
+		exportDbBtn.addEventListener("click", exportDbBackup);
+		backupGrid.appendChild(exportDbBtn);
+
+		var importBtn = mk("button", "btn solid", "Import Backup");
+		importBtn.type = "button";
+		importBtn.addEventListener("click", triggerImport);
+		backupGrid.appendChild(importBtn);
+
+		var vacuumBtn = mk("button", "btn orange", "Vacuum DB");
+		vacuumBtn.type = "button";
+		vacuumBtn.addEventListener("click", vacuumDb);
+		backupGrid.appendChild(vacuumBtn);
+
+		el.maintActions.appendChild(backupGrid);
+	}
 	/* ---------- bookmark tree ---------- */
 
 	function safeHttp(url) {
@@ -1362,6 +1637,7 @@
 	el.searchInput.addEventListener("input", function () { applySearch(el.searchInput.value); });
 	el.btnExportJson.addEventListener("click", exportJson);
 	el.btnExportHtml.addEventListener("click", exportHtml);
+	el.importFileInput.addEventListener("change", handleImportFile);
 
 	function init() {
 		var saved = null;
