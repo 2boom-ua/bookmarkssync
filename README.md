@@ -1,3 +1,5 @@
+<div align="center"> <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/icons/icon128.png?raw=true" alt="" width="128" height="128"> </div>
+
 # Bookmarks Sync Server
 
 A self-hosted server that keeps browser bookmarks identical across all your browsers and devices. Built with Python and Flask, with a small web UI for account and device management. The companion browser extension, [bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext), talks to this server over a REST API.
