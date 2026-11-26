@@ -847,8 +847,35 @@ def import_db_endpoint():
 		db_path = get_db_path()
 		backup_path = db_path + ".bak"
 		shutil.copy2(db_path, backup_path)
+
+		# Preserve the current password hash
+		conn = get_db()
+		current_hash = get_setting(conn, "password_hash")
+
+		# Replace the database file
 		shutil.copy2(tmp_path, db_path)
-		
+
+		# Remove stale WAL and SHM files
+		for ext in ("-wal", "-shm"):
+			wal_path = db_path + ext
+			if os.path.exists(wal_path):
+				os.remove(wal_path)
+
+		# Restore the password hash in the new database
+		if current_hash:
+			new_conn = sqlite3.connect(db_path)
+			try:
+				new_conn.execute(
+					"INSERT INTO settings(key, value) VALUES(?, ?) "
+					"ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+					("password_hash", current_hash),
+				)
+				new_conn.commit()
+			except Exception as e:
+				log.error("Failed to restore password hash: %s", e)
+			finally:
+				new_conn.close()
+
 		log.info("Imported SQLite database. Restart required.")
 		return jsonify({"status": "ok", "detail": "restart_required"})
 	finally:
@@ -1336,11 +1363,12 @@ def reset_canonical_endpoint():
 			conn.execute("DELETE FROM canonical")
 			conn.execute("DELETE FROM history")
 			conn.execute("DELETE FROM pending")
+			conn.execute("DELETE FROM snapshots")  # [ADDED] Prevent mass deletion on next sync
 			conn.execute("COMMIT")
 		except Exception:
 			conn.execute("ROLLBACK")
 			raise
-	log.info("Canonical tree and history reset")
+	log.info("Canonical tree, history and snapshots reset")
 	return jsonify({"status": "ok"})
 
 
