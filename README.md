@@ -6,10 +6,30 @@
 
 Self-hosted server that merges bookmarks from multiple browser profiles
 ("slots") into one canonical set and keeps every client in sync. Includes a
-web UI for status, browsing, search, version history, and rollback, plus a
-browser extension for Chromium-based browsers (Manifest V3).
+web UI for status, browsing, search, version history, rollback, backups and
+slot management, plus a browser extension for Chromium-based browsers
+(Manifest V3).
 
 See [the repository](https://github.com/2boom-ua/bookmarkssync-ext) for the browser extension.
+The HTTP API is described in [api.md](api.md).
+
+### Web UI at a glance
+
+- **Status** — the merged set and every slot with bookmark counts, browser
+  name, comment, last sync time, and a warning if a slot has not synced for
+  over a day. Refreshes automatically every 60 seconds.
+- **Bookmarks** — browse the merged tree and search by title or URL (the
+  first 300 matches are shown). The merged tree can be exported as JSON or
+  as a browser-importable HTML file.
+- **Versions** — the last 5 saved versions of the merged tree, each with a
+  *Restore* action.
+- **Slot actions** — *Reset* (delete the slot snapshot), *Unbind*, *Lock* /
+  *Unlock*.
+- **Maintenance** — *Backup JSON*, *Backup SQLite*, *Restore Backup*,
+  *Vacuum DB*, *Clear History*.
+- The page can be installed as a PWA (`manifest.webmanifest`).
+- The password is kept in `sessionStorage` and is forgotten when the tab is
+  closed or you sign out.
 
 ---
 
@@ -29,16 +49,30 @@ See [the repository](https://github.com/2boom-ua/bookmarkssync-ext) for the brow
 bookmarks-sync/
 ├── app.py
 ├── requirements.txt
-├── static/
-│   ├── index.html
-│   └── favicon.svg
-│   └── *.svg (browser icons)
+├── README.md
+├── api.md
 ├── bookmarks-sync.service
-└── README.md
+└── static/
+    ├── index.html
+    ├── manifest.webmanifest
+    ├── favicon.svg
+    └── apple-touch-icon.png
 ```
 
-The database file `bookmarks.db` is created automatically next to `app.py`
-unless `BM_DB_PATH` is set.
+The database file `bookmarks.db` is created automatically in the **current
+working directory** of the process (`./bookmarks.db`) unless `BM_DB_PATH` is
+set. When started by systemd with `WorkingDirectory=/opt/bookmark-sync`
+this is next to `app.py`.
+
+### Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `BM_DB_PATH` | `./bookmarks.db` | Path to the SQLite database. |
+
+Other settings are constants at the top of `app.py`: `HISTORY_LIMIT` (5),
+`PASSWORD_MIN_LENGTH` (12), rate-limit values (10 failures per 60 s, 5 min
+block) and the 10 MB request limit.
 
 ---
 
@@ -46,8 +80,11 @@ unless `BM_DB_PATH` is set.
 
 ```bash
 sudo apt update
-sudo apt install -y python3 python3-venv python3-pip nginx
+sudo apt install -y python3 python3-venv python3-pip nginx sqlite3
 ```
+
+`sqlite3` is only needed for the cron backup and for manual database
+checks in sections 13 and 14.
 
 If you plan to use HTTPS with Let's Encrypt:
 
@@ -79,6 +116,9 @@ Copy the project files into `/opt/bookmark-sync`:
 sudo rsync -a ./ /opt/bookmark-sync/
 sudo chown -R bookmarks:bookmarks /opt/bookmark-sync
 ```
+
+`index.html`, `manifest.webmanifest` and the icons must be inside
+`/opt/bookmark-sync/static/`.
 
 ---
 
@@ -118,6 +158,10 @@ cd /opt/bookmark-sync
 sudo -u bookmarks BM_DB_PATH=/opt/bookmark-sync/bookmarks.db \
 	./venv/bin/gunicorn --workers 1 --threads 4 --bind 127.0.0.1:8122 app:app
 ```
+
+**Always use exactly one worker** (`--workers 1`). The sync lock and the
+login rate limiter live in process memory; with several workers they would
+not be shared and concurrent syncs could conflict. Threads are fine.
 
 In another terminal:
 
@@ -207,7 +251,13 @@ sudo systemctl reload nginx
 ```
 
 `$remote_addr` is used instead of `$proxy_add_x_forwarded_for` so a client
-cannot spoof its IP to bypass the rate limiter.
+cannot spoof its IP to bypass the rate limiter. The app trusts exactly one
+proxy hop (`X-Forwarded-For` / `X-Forwarded-Proto`), so keep port 8122 bound
+to `127.0.0.1` and reachable only through nginx.
+
+`client_max_body_size 10m` matches the application limit. It also limits
+uploads in the web UI (*Restore Backup*): backups larger than 10 MB cannot
+be restored from the UI and must be restored manually (section 13).
 
 ---
 
@@ -240,6 +290,9 @@ Password rules:
 - Must not be `admin`.
 - Must differ from the current password.
 
+You can change the password later with the **Change password** button in the
+page header.
+
 ---
 
 ## 10. Forgot the password
@@ -270,14 +323,29 @@ slot.
 
 Each slot stores:
 
-- **comment** — free-form string, usually the browser account email.
+- **comment** — free-form string, usually the browser account email. The
+  extension sends it on every sync, so it is overwritten each time.
 - **client_id** — 16 hex characters, a per-client binding.
 - **browser_name** — detected browser (`chrome`, `edge`, `brave`, `opera`,
   `firefox`, `vivaldi`, `arc`, `yandex`, `samsung`, `chromium`, `other`).
+  The web UI shows it as text next to the slot name.
+- **lock flag** — see below.
 
 `client_id` enforces "one client per slot": once bound, another client
 that tries to sync to the same slot receives `409 slot_in_use`. Use
 **Unbind** in the web UI to release the slot.
+
+A slot appears in the web UI after its first completed sync.
+
+### Slot actions in the web UI
+
+- **Reset** — deletes the slot's snapshot on the server. The merged
+  bookmarks stay. The next sync of that slot is treated as a first sync:
+  everything the client has is added, nothing is removed.
+- **Unbind** — clears `client_id`; the next client that syncs takes the slot.
+- **Lock / Unlock** — while a slot is locked, its syncs are refused with
+  `423 slot_locked`. Use it to temporarily pause a client without losing the
+  binding. Comment, browser name and snapshot are kept.
 
 ### When one slot is enough
 
@@ -309,6 +377,16 @@ the server sees each tree as a deletion of the other's bookmarks. Since
 `client_id` is enforced, the second client receives `409 slot_in_use` and
 must be unbound first.
 
+### What is synchronized
+
+- Bookmarks are matched by folder path, title and URL. A rename or a move is
+  a removal plus an addition.
+- Only folders that contain bookmarks are kept; empty folders are not
+  synchronized.
+- The order of bookmarks inside a folder is not preserved.
+- Roots the client does not have (for example, `mobile` in desktop Chrome)
+  are left untouched in the merged tree.
+
 ---
 
 ## 12. Browser extension
@@ -337,20 +415,48 @@ On the first `Save`, the extension:
   and sends it as the slot `comment`;
 - detects the browser from the user agent and sends it as `browser_name`.
 
-The slot then shows `Slot N`, the browser icon, the comment, and the last
+The slot then shows `Slot N`, the browser name, the comment, and the last
 sync time in the web UI.
 
 ---
 
 ## 13. Backup and restore
 
+There are three ways to back up the server: from the web UI, with cron, or
+by copying the file manually.
+
+### Backups from the web UI (Maintenance)
+
+| Button | What it does |
+|---|---|
+| **Backup JSON** | Downloads `bookmarks-backup.json`: merged tree, slot snapshots, slot info (comment, `client_id`, browser name) and version history. Does **not** contain the password or lock flags. |
+| **Backup SQLite** | Downloads `bookmarks-backup.db`, a consistent copy of the whole database. **Contains the password hash** and lock flags — keep the file private. |
+| **Restore Backup** | Accepts a `.json` or `.db` file. You must type `RESTORE` to confirm. |
+| **Vacuum DB** | Compacts the database file. |
+| **Clear History** (Versions panel) | Deletes all saved versions. The merged tree and slots stay. |
+
+Restoring a **JSON** backup replaces the merged tree, snapshots and history
+immediately; no restart is needed. Slots in the file are written over the
+existing ones; other slots, lock flags and the password stay as they are.
+
+Restoring a **SQLite** backup replaces the database file. The previous
+database is saved as `bookmarks.db.bak` next to it, and **the service must
+be restarted afterwards**. The password and lock flags come from the
+restored file. The app does not remove `bookmarks.db-wal` / `-shm`, so for
+important restores prefer the manual procedure below.
+
+Both uploads are limited to 10 MB.
+
 ### Weekly backup with cron
 
 Create `/etc/cron.d/bookmarks-backup`:
 
 ```cron
-0 1 * * 0 root sqlite3 /opt/bookmark-sync/bookmarks.db ".backup /opt/bookmark-sync/bookmarks.db.bak"
+0 1 * * 0 root sqlite3 /opt/bookmark-sync/bookmarks.db ".backup /opt/bookmark-sync/bookmarks.weekly.bak"
 ```
+
+A different file name is used on purpose: `bookmarks.db.bak` is overwritten
+by the web UI when a SQLite backup is restored.
 
 Set the correct permissions:
 
@@ -362,7 +468,7 @@ sudo chmod 644 /etc/cron.d/bookmarks-backup
 Verify the backup is valid:
 
 ```bash
-sqlite3 /opt/bookmark-sync/bookmarks.db.bak "PRAGMA integrity_check;"
+sqlite3 /opt/bookmark-sync/bookmarks.weekly.bak "PRAGMA integrity_check;"
 ```
 
 Expected output: `ok`.
@@ -385,7 +491,8 @@ the service is running.
 
 ```bash
 sudo systemctl stop bookmarks-sync
-sudo cp /opt/bookmark-sync/bookmarks.db.bak /opt/bookmark-sync/bookmarks.db
+sudo cp /opt/bookmark-sync/bookmarks.weekly.bak /opt/bookmark-sync/bookmarks.db
+sudo chown bookmarks:bookmarks /opt/bookmark-sync/bookmarks.db
 sudo rm -f /opt/bookmark-sync/bookmarks.db-wal /opt/bookmark-sync/bookmarks.db-shm
 sudo systemctl start bookmarks-sync
 ```
@@ -393,9 +500,17 @@ sudo systemctl start bookmarks-sync
 Removing `-wal` and `-shm` is required. Otherwise SQLite will try to apply
 old transactions to the restored file and may corrupt it.
 
+### Starting over
+
 If the database is lost entirely, every browser still holds its own
-bookmarks. After resetting the snapshots from the UI (Maintenance section)
-and syncing again, the merged set is rebuilt.
+bookmarks. Start the service with a new database, set the password, and
+sync every client: the first sync of each slot adds all of its bookmarks,
+and the merged set is rebuilt.
+
+If the database still exists and you reset the merged tree (the **Reset**
+link on the *Merged* card), also **Reset every slot** before syncing again.
+Otherwise the slots' old snapshots make the server think the clients have not
+changed, and it tells them to remove all their bookmarks.
 
 ---
 
@@ -410,6 +525,21 @@ sudo systemctl restart bookmarks-sync
 
 If `requirements.txt` changed, the second command picks it up. Otherwise it
 is a no-op.
+
+The app creates missing tables on start, but it does not migrate existing
+ones. If you upgrade a database created before slot locking was added (the
+`slots` table has no `is_locked` column), the web UI and `/status` will fail
+with `500`. Add the column once:
+
+```bash
+sudo systemctl stop bookmarks-sync
+sudo -u bookmarks sqlite3 /opt/bookmark-sync/bookmarks.db \
+	"ALTER TABLE slots ADD COLUMN is_locked INTEGER DEFAULT 0;"
+sudo systemctl start bookmarks-sync
+```
+
+Check with `sqlite3 bookmarks.db ".schema slots"` first; skip this if
+`is_locked` is already there.
 
 ---
 
@@ -431,23 +561,45 @@ the old password. Update it in the extension popup.
 **`403 password_change_required`.** The initial `admin` password was never
 changed. Open the web UI and complete the password change.
 
-**`429 Too many attempts`.** Too many failed password attempts from your IP.
-Wait 5 minutes or restart the service (`rate limit state is in memory`).
+**`413 payload_too_large`.** The request is over 10 MB. Nginx may answer
+with its own HTML page instead of JSON. For very large bookmark sets raise
+`client_max_body_size` in nginx **and** `MAX_CONTENT_LENGTH` in `app.py`.
+Backups over 10 MB must be restored manually (section 13).
 
-**`409 mass_delete_blocked`.** The server refused to apply a large deletion.
-This usually means the browser profile was reset or bookmarks were cleared
-locally. In the extension popup, click **Force sync** to confirm.
+**`423 slot_locked`.** The slot was locked in the web UI. Click **Unlock**
+on the slot.
+
+**`429 Too many attempts`.** Too many failed password attempts from your IP.
+Wait 5 minutes or restart the service (rate limit state is in memory).
+
+**`409 mass_delete_blocked`.** The server refused to apply a large deletion:
+either the client sent a tree with no bookmarks while the slot had some, or
+it removed more than 50 bookmarks and more than 30% of the slot. This usually
+means the browser profile was reset or bookmarks were cleared locally. If the
+deletion is intended, click **Force sync** in the extension popup.
 
 **`409 slot_in_use`.** Another client is already bound to this slot. Open
-the web UI, find the slot in Maintenance, and click **Unbind**. Then
+the web UI, find the slot card, and click **Unbind**. Then
 **Save** and **Sync now** in the extension.
+
+**`409 sync_id_mismatch`.** The acknowledgement does not match the last
+sync of that slot (for example, a rollback cleared pending syncs). The
+extension recovers on the next sync.
+
+**A client lost all its bookmarks after the merged tree was reset.** The
+slot snapshots were not reset together with the merged tree (section 13,
+*Starting over*). Restore a backup or a version, or re-add the bookmarks
+from another browser and sync.
 
 **Slot comment is empty in the web UI.** The browser is not signed in, or
 the account is an on-premises account that does not expose an email. This
 does not affect syncing.
 
-**Browser icon shows Chrome instead of Chromium.** Chromium cannot be
+**Browser name shows Chrome instead of Chromium.** Chromium cannot be
 distinguished from Chrome by user agent. Chromium is treated as Chrome.
+
+**The web UI reports "Database imported. Please restart".** A SQLite
+backup was restored. Run `sudo systemctl restart bookmarks-sync`.
 
 ## License
 
