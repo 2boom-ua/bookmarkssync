@@ -443,9 +443,6 @@ sync time in the web UI.
 ### Popup actions
 
 - **Sync now** — runs a sync immediately.
-- **Force sync** — sends the tree with `force: true`, skipping the
-  mass-delete protection. Use it only when a large deletion is intended
-  (see `409 mass_delete_blocked` in Troubleshooting).
 
 ### Compatibility
 
