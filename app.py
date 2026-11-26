@@ -888,6 +888,13 @@ def import_db_endpoint():
 def vacuum_endpoint():
 	with sync_lock:
 		conn = get_db()
+		# Check for active pending syncs
+		pending_row = conn.execute("SELECT 1 FROM pending LIMIT 1").fetchone()
+		if pending_row is not None:
+			return jsonify({
+				"error": "pending_exists",
+				"detail": "Cannot vacuum while syncs are pending. Wait or clear pending first."
+			}), 409
 		try:
 			conn.execute("VACUUM")
 		except Exception as e:
@@ -1223,6 +1230,8 @@ def status_endpoint():
 		client_id = row["client_id"] if row is not None else None
 		browser_name = row["browser_name"] if row is not None else None
 		locked_val = row["is_locked"] if row is not None else 0
+		pending_row = conn.execute("SELECT 1 FROM pending WHERE browser = ?", (browser,)).fetchone()
+		has_pending = pending_row is not None
 		response["slots"][browser] = {
 			"comment": comment,
 			"client_id": client_id,
@@ -1230,6 +1239,7 @@ def status_endpoint():
 			"updated_at": snapshot_updated,
 			"count": count,
 			"is_locked": bool(locked_val),
+			"has_pending": has_pending,
 		}
 	return jsonify(response)
 
@@ -1331,6 +1341,24 @@ def unbind_endpoint(browser):
 			conn.execute("ROLLBACK")
 			raise
 	log.info("Unbind slot=%s", browser)
+	return jsonify({"status": "ok"})
+
+
+@app.route("/slot/<browser>/clear_pending", methods=["POST"])
+@require_auth
+def clear_pending_endpoint(browser):
+	if browser not in ALLOWED_BROWSERS:
+		return jsonify({"error": "bad_request", "detail": "browser must be a valid slot"}), 400
+	with sync_lock:
+		conn = get_db()
+		try:
+			conn.execute("BEGIN IMMEDIATE")
+			delete_pending(conn, browser)
+			conn.execute("COMMIT")
+		except Exception:
+			conn.execute("ROLLBACK")
+			raise
+	log.info("Pending cleared for slot=%s", browser)
 	return jsonify({"status": "ok"})
 
 
