@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bookmarks Sync</title>
-	<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-	<link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bookmarks Sync</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png">
 	<link rel="manifest" href="/static/manifest.webmanifest">
 <style>
 	:root {
@@ -495,7 +495,7 @@
 </main>
 
 <div class="footer">
-	<span><strong>Bookmars</strong> Sync, &copy; 2boom, 2026.</span>
+	<span><strong>Bookmarks</strong> Sync, &copy; 2boom, 2026.</span>
 </div>
 
 <div id="login-modal" class="gate hidden">
@@ -1548,13 +1548,10 @@
 	}
 
 	function pollStatus() {
-		console.log("[poll] tick, has password:", !!state.password);
 		if (!state.password) return;
 		api("/status").then(function (response) {
-			console.log("[poll] status", response.status);
 			if (handleAuthFailure(response)) return;
 			if (response.status !== 200) return;
-			console.log("[poll] changed:", statusChanged(response.data));
 			if (statusChanged(response.data)) {
 				state.lastUpdated = snapshotTimes(response.data);
 				renderStatus(response.data);
