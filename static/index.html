@@ -857,6 +857,21 @@
 	}
 
 	function fmtNum(n) { return (Number(n) || 0).toLocaleString(); }
+    
+	function clearPending(browser) {
+		askConfirm(
+			"Clear pending sync?",
+			"This will discard any unacknowledged sync for this slot. The client may need to sync again.",
+			"Clear"
+		).then(function (ok) {
+			if (!ok) return;
+			api("/slot/" + browser + "/clear_pending", { method: "POST" }).then(function (response) {
+				if (handleAuthFailure(response)) return;
+				if (response.status === 200) { showToast("Pending cleared"); loadStatus(); }
+				else showToast(errorText(response.status), true);
+			});
+		});
+	}
 
 	/* ---------- status ---------- */
 
@@ -888,7 +903,6 @@
 				labelRow.appendChild(browserLabel);
 				
 				if (s.d.is_locked) {
-					// ...
 					var lockText = mk("span", "lock-text", "Locked");
 					lockText.setAttribute("data-tooltip", "Slot is locked");
 					lockText.style.fontSize = "12px";
@@ -958,6 +972,16 @@
 					lockLink.addEventListener("click", function () { lockSlot(s.key); });
 					actionsRow.appendChild(lockLink);
 				}
+
+				if (s.d.has_pending) {
+					var pendingLink = mk("button", "btn link small", "Clear Pending");
+					pendingLink.type = "button";
+					pendingLink.setAttribute("data-tooltip", "Discard pending sync for this slot");
+					pendingLink.style.color = "var(--warn)";
+					pendingLink.addEventListener("click", function () { clearPending(s.key); });
+					actionsRow.appendChild(pendingLink);
+				}
+
 				box.appendChild(actionsRow);
 			} else if (s.key === "merged") {
 				var mergedActions = mk("div", "stat-actions");
@@ -1097,6 +1121,8 @@
 				if (handleAuthFailure(response)) return;
 				if (response.status === 200) {
 					showToast("Database vacuumed");
+				} else if (response.status === 409 && response.data.error === "pending_exists") {
+					showToast("Cannot vacuum: pending syncs exist. Clear them first.", true);
 				} else {
 					showToast(errorText(response.status), true);
 				}
