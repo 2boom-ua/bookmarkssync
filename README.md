@@ -1,371 +1,641 @@
-<div align="center"> <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/icons/icon128.png?raw=true" alt="" width="128" height="128"> </div>
+<div align="center">  
+    <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/icons/icon128.png?raw=true" alt="" width="128" height="128">
+</div>
 
-# Bookmarks Sync Server
+# Bookmarks Sync
 
-A self-hosted server that keeps browser bookmarks identical across all your browsers and devices. Built with Python and Flask, with a small web UI for account and device management. The companion browser extension, [bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext), talks to this server over a REST API.
+Self-hosted server that merges bookmarks from multiple browser profiles
+("slots") into one canonical set and keeps every client in sync. Includes a
+web UI for status, browsing, search, version history, rollback, backups and
+slot management, plus a browser extension for Chromium-based browsers
+(Manifest V3).
 
-## Table of Contents
+The browser extension is in a separate repository:
+[2boom-ua/bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext)
+(see section 12). The HTTP API is described in [api.md](api.md).
 
-- [Features](#features)
-- [Architecture](#architecture)
-- [Tech Stack](#tech-stack)
-- [Browser Extension](#browser-extension)
-- [How Sync Works](#how-sync-works)
-- [Data Model](#data-model)
-- [API](#api)
-- [Web UI](#web-ui)
-- [Configuration](#configuration)
-- [Installation and Running](#installation-and-running)
-- [Background Jobs](#background-jobs)
-- [Security](#security)
-- [Testing](#testing)
-- [Docker](#docker)
-- [Project Structure](#project-structure)
-- [License](#license)
+### Web UI at a glance
 
-## Features
+- **Status** — the merged set and every slot with bookmark counts, browser
+  name, comment, last sync time, and a warning if a slot has not synced for
+  over a day. Refreshes automatically every 60 seconds.
+- **Bookmarks** — browse the merged tree and search by title or URL (the
+  first 300 matches are shown). The merged tree can be exported as JSON or
+  as a browser-importable HTML file.
+- **Versions** — the last 5 saved versions of the merged tree, each with a
+  *Restore* action.
+- **Slot actions** — *Reset* (delete the slot snapshot), *Unbind*, *Lock* /
+  *Unlock*.
+- **Maintenance** — *Backup JSON*, *Backup SQLite*, *Restore Backup*,
+  *Vacuum DB*, *Clear History*.
+- The page can be installed as a PWA (`manifest.webmanifest`).
+- The password is kept in `sessionStorage` and is forgotten when the tab is
+  closed or you sign out.
 
-- Incremental sync through an append-only change log (push and pull), not full-state uploads
-- Offline-friendly: clients generate UUIDs and queue changes until the network is back
-- Conflict resolution on the server (newer `updated_at` wins), with a separate log of lost updates for debugging
-- Soft deletes (tombstones), so deleted bookmarks never come back from stale devices
-- Folder tree support with fractional-index ordering (no renumbering when items are moved)
-- Per-device tokens: any single device can be revoked without logging out the others
-- Small Flask web UI: register, log in, browse bookmarks, manage devices
-- Idempotent push: safe retries after network failures
-- 🔌 Browser client: [bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext)
+---
 
-## Architecture
+## Requirements
+
+- Debian 12 or newer (or any distro with Python 3.11+).
+- Python 3.11 or newer.
+- nginx (for HTTPS reverse proxy).
+- A domain name pointing to the server (optional, for HTTPS).
+- Root or sudo access for systemd and nginx configuration.
+
+---
+
+## Project layout
 
 ```
-[Extension A] ─┐
-[Extension B] ─┼── HTTPS / REST (/api/v1) ──► [Flask app] ──► [PostgreSQL]
-[Extension C] ─┘                                  │
-                                                  └──► Web UI (Jinja2)
-
-[Scheduler process] ──► periodic cleanup (tombstones, deleted accounts)
+bookmarks-sync/
+├── app.py
+├── requirements.txt
+├── README.md
+├── api.md
+├── bookmarks-sync.service
+└── static/
+    ├── index.html
+    ├── manifest.webmanifest
+    ├── favicon.svg
+    └── apple-touch-icon.png
 ```
 
-- The API (`/api/v1`) is used by browser extensions and authenticates with JWT.
-- The web UI is used by people and authenticates with a Flask-Login session cookie.
-- The two authentication systems are independent. They only share the `users` table.
-- The server never pushes to clients. Extensions poll on a timer and on browser start.
+The database file `bookmarks.db` is created automatically in the **current
+working directory** of the process (`./bookmarks.db`) unless `BM_DB_PATH` is
+set. When started by systemd with `WorkingDirectory=/opt/bookmark-sync`
+this is next to `app.py`.
 
-## Tech Stack
+### Configuration
 
-| Component | Technology |
-|---|---|
-| Language | Python 3.11+ |
-| Web framework | Flask |
-| ORM | SQLAlchemy |
-| Database | PostgreSQL |
-| Migrations | Alembic |
-| API auth | JWT (HS256) |
-| UI auth | Flask-Login |
-| Validation | Pydantic v2 |
-| Rate limiting | Flask-Limiter |
-| CSRF (UI forms) | Flask-WTF |
-| UI templates | Jinja2 + Bootstrap (served locally from `static/`) |
-| Background jobs | APScheduler (separate process) |
-| WSGI server | gunicorn |
-| Tests | pytest |
+| Variable | Default | Description |
+|---|---|---|
+| `BM_DB_PATH` | `./bookmarks.db` | Path to the SQLite database. |
 
-## Browser Extension
+Other settings are constants at the top of `app.py`: `HISTORY_LIMIT` (5),
+`PASSWORD_MIN_LENGTH` (12), rate-limit values (10 failures per 60 s, 5 min
+block) and the 10 MB request limit.
 
-The client side of this project is the
-[bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext) browser extension.
-It watches for bookmark changes in the browser, sends them to this server, and
-applies changes made on your other devices.
+---
 
-### Connecting the extension
+## 1. Install system packages
 
-1. Start the server and make sure it is reachable over HTTPS.
-2. Install the extension: `<link or install instructions from the extension repository>`.
-3. In the extension settings, set the server address: `https://<your-domain>/api/v1`.
-4. Sign in with an account created in the server's web UI and give the device a name.
-5. Click "Sync now". The first device uploads all its bookmarks to the server; every later device receives them through a full sync.
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-pip nginx sqlite3
+```
+
+`sqlite3` is only needed for the cron backup and for manual database
+checks in sections 13 and 14.
+
+If you plan to use HTTPS with Let's Encrypt:
+
+```bash
+sudo apt install -y certbot python3-certbot-nginx
+```
+
+---
+
+## 2. Create a system user (optional)
+
+Running the service under a dedicated user is safer than `root`.
+If you prefer to run it as your own user, skip this step and use that user
+in the systemd unit below.
+
+```bash
+sudo useradd --system --home /opt/bookmark-sync --shell /usr/sbin/nologin bookmarks
+sudo mkdir -p /opt/bookmark-sync
+sudo chown bookmarks:bookmarks /opt/bookmark-sync
+```
+
+---
+
+## 3. Copy the project
+
+Copy the project files into `/opt/bookmark-sync`:
+
+```bash
+sudo rsync -a ./ /opt/bookmark-sync/
+sudo chown -R bookmarks:bookmarks /opt/bookmark-sync
+```
+
+`index.html`, `manifest.webmanifest` and the icons must be inside
+`/opt/bookmark-sync/static/`.
+
+---
+
+## 4. Create the virtual environment
+
+`venv` isolates the app's dependencies from the system Python.
+This is the standard approach for Python projects and is what the systemd
+unit expects.
+
+```bash
+cd /opt/bookmark-sync
+sudo -u bookmarks python3 -m venv venv
+sudo -u bookmarks ./venv/bin/pip install --upgrade pip
+sudo -u bookmarks ./venv/bin/pip install -r requirements.txt
+```
+
+Verify:
+
+```bash
+./venv/bin/python -c "import flask, gunicorn; print(flask.__version__)"
+```
+
+**Note on moving the project later.** A `venv` stores absolute paths.
+If you move the project to a different directory, delete `venv/` and
+recreate it with the three commands above. Do not copy `venv/` between
+machines.
+
+---
+
+## 5. First run (test manually)
+
+Run gunicorn manually once to confirm the app starts and creates the
+database:
+
+```bash
+cd /opt/bookmark-sync
+sudo -u bookmarks BM_DB_PATH=/opt/bookmark-sync/bookmarks.db \
+	./venv/bin/gunicorn --workers 1 --threads 4 --bind 127.0.0.1:8122 app:app
+```
+
+**Always use exactly one worker** (`--workers 1`). The sync lock and the
+login rate limiter live in process memory; with several workers they would
+not be shared and concurrent syncs could conflict. Threads are fine.
+
+In another terminal:
+
+```bash
+curl -s http://127.0.0.1:8122/health
+# {"status":"ok"}
+```
+
+On the first start the log will show:
+
+```
+WARNING Initial password 'admin' created, password change required
+```
+
+Stop gunicorn with `Ctrl+C` when done.
+
+---
+
+## 6. systemd unit
+
+Create `/etc/systemd/system/bookmarks-sync.service`:
+
+```ini
+[Unit]
+Description=Bookmarks sync server
+After=network.target
+
+[Service]
+User=bookmarks
+Group=bookmarks
+WorkingDirectory=/opt/bookmark-sync
+Environment=BM_DB_PATH=/opt/bookmark-sync/bookmarks.db
+ExecStart=/opt/bookmark-sync/venv/bin/gunicorn --workers 1 --threads 4 --bind 127.0.0.1:8122 app:app
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+If you skipped the dedicated user, replace `User=` / `Group=` with your own
+user and adjust `WorkingDirectory` accordingly.
+
+Enable and start:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable bookmarks-sync
+sudo systemctl start bookmarks-sync
+sudo systemctl status bookmarks-sync
+```
+
+Logs:
+
+```bash
+journalctl -u bookmarks-sync -f
+```
+
+---
+
+## 7. nginx reverse proxy
+
+Create `/etc/nginx/sites-available/bookmarks-sync`:
+
+```nginx
+server {
+	listen 80;
+	server_name bookmarks.example.com;
+
+	client_max_body_size 10m;
+
+	location / {
+		proxy_pass http://127.0.0.1:8122;
+		proxy_set_header X-Forwarded-For $remote_addr;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_set_header Host $host;
+	}
+}
+```
+
+Enable:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/bookmarks-sync /etc/nginx/sites-enabled/
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+`$remote_addr` is used instead of `$proxy_add_x_forwarded_for` so a client
+cannot spoof its IP to bypass the rate limiter. The app trusts exactly one
+proxy hop (`X-Forwarded-For` / `X-Forwarded-Proto`), so keep port 8122 bound
+to `127.0.0.1` and reachable only through nginx.
+
+`client_max_body_size 10m` matches the application limit. It also limits
+uploads in the web UI (*Restore Backup*): backups larger than 10 MB cannot
+be restored from the UI and must be restored manually (section 13).
+
+---
+
+## 8. HTTPS with Let's Encrypt
+
+If the domain resolves to a public IP:
+
+```bash
+sudo certbot --nginx -d bookmarks.example.com
+```
+
+Certbot will add the SSL configuration and set up automatic renewal.
+
+If the domain is internal only, use a self-signed certificate or a local CA
+instead. Let's Encrypt requires a publicly reachable domain.
+
+---
+
+## 9. First login
+
+Open `https://bookmarks.example.com/` in a browser.
+
+- The initial password is `admin`.
+- The server will refuse all API calls until the password is changed.
+- The UI shows the password change dialog automatically.
+
+Password rules:
+
+- Minimum 12 characters.
+- Must not be `admin`.
+- Must differ from the current password.
+
+You can change the password later with the **Change password** button in the
+page header.
+
+---
+
+## 10. Forgot the password
+
+If you lose the password, reset it locally:
+
+```bash
+cd /opt/bookmark-sync
+sudo -u bookmarks BM_DB_PATH=/opt/bookmark-sync/bookmarks.db \
+	./venv/bin/python app.py --reset-password
+```
+
+This sets the password back to `admin` and re-enables the
+"password change required" flag. No restart is needed: the server reads the
+hash from the database on every request.
+
+---
+
+## 11. Slots
+
+A **slot** is a server-side channel for one browser profile. The server has
+eight slots, `slot1` … `slot8`; the web UI shows them as **Slot 1** …
+**Slot 8**.
+
+A slot is **not** a browser name. It does not matter whether the client is
+Chrome, Edge, Brave, or Opera; what matters is that each client has its own
+slot.
+
+Each slot stores:
+
+- **comment** — free-form string, usually the browser account email. The
+  extension sends it on every sync, so it is overwritten each time.
+- **client_id** — 16 hex characters, a per-client binding.
+- **browser_name** — detected browser (`chrome`, `edge`, `brave`, `opera`,
+  `firefox`, `vivaldi`, `arc`, `yandex`, `samsung`, `chromium`, `other`).
+  The web UI shows it as text next to the slot name.
+- **lock flag** — see below.
+
+`client_id` enforces "one client per slot": once bound, another client
+that tries to sync to the same slot receives `409 slot_in_use`. Use
+**Unbind** in the web UI to release the slot.
+
+A slot appears in the web UI after its first completed sync.
+
+### Slot actions in the web UI
+
+- **Reset** — deletes the slot's snapshot on the server. The merged
+  bookmarks stay. The next sync of that slot is treated as a first sync:
+  everything the client has is added, nothing is removed.
+- **Unbind** — clears `client_id`; the next client that syncs takes the slot.
+- **Lock / Unlock** — while a slot is locked, its syncs are refused with
+  `423 slot_locked`. Use it to temporarily pause a client without losing the
+  binding. Comment, browser name and snapshot are kept.
+
+### When one slot is enough
+
+- Syncing bookmarks between **different browsers** (for example, Chrome and
+  Edge) that have separate accounts and do not sync bookmarks with each
+  other.
+- Keeping a **backup** of bookmarks on your own server, in addition to the
+  cloud sync provided by the browser.
+- Keeping a **version history** and being able to roll back to a previous
+  state.
+
+In these cases one slot is enough. All clients send their state to the same
+slot, and the server merges them into one canonical tree.
+
+### When you need several slots
+
+- Two computers with the **same Chrome account**. Chrome already syncs
+  bookmarks between them, so installing the extension on both is
+  unnecessary. If you still want to do it, use **different slots**, so the
+  server sees them as two independent sources.
+- Keeping bookmarks of different profiles (for example, *work* and *home*)
+  isolated from each other, so they do not mix in the merged tree.
+- Testing: you want to see how each client behaves separately.
+
+### Why two clients must not share one slot
+
+A slot is designed for **one client**. If two clients use the same slot,
+the server sees each tree as a deletion of the other's bookmarks. Since
+`client_id` is enforced, the second client receives `409 slot_in_use` and
+must be unbound first.
+
+### What is synchronized
+
+- Bookmarks are matched by folder path, title and URL. A rename or a move is
+  a removal plus an addition.
+- Only folders that contain bookmarks are kept; empty folders are not
+  synchronized.
+- The order of bookmarks inside a folder is not preserved.
+- Roots the client does not have (for example, `mobile` in desktop Chrome)
+  are left untouched in the merged tree.
+
+---
+
+## 12. Browser extension
+
+The server is used together with the
+[**bookmarkssync-ext**](https://github.com/2boom-ua/bookmarkssync-ext)
+browser extension (repository: `2boom-ua/bookmarkssync-ext`). It is a
+Manifest V3 extension that works in Chromium-based browsers (Chrome, Edge,
+Brave, Opera, Chromium, Vivaldi, Arc, Yandex, Samsung Internet) and talks to
+this server over the HTTP API described in [api.md](api.md).
+
+### Install
+
+1. Download or clone the extension repository:
+
+   ```bash
+   git clone https://github.com/2boom-ua/bookmarkssync-ext.git
+   ```
+
+2. Open `chrome://extensions` (or the equivalent page in your browser).
+3. Enable **Developer mode**.
+4. Click **Load unpacked** and choose the extension directory.
+5. Open the extension popup and enter:
+   - **Server URL** — `https://bookmarks.example.com`
+   - **Password** — the one you set above
+   - **Slot** — `Slot 1` … `Slot 8`; each client must have its own slot
+   - **Sync every** — interval from 5 minutes to 2 hours
+   - Enable **Automatic sync**
+6. Click **Save**, then **Sync now**.
+
+To update the extension, run `git pull` in its directory and click the reload
+button for it on the extensions page.
+
+### What the extension does
+
+On the first `Save`, the extension:
+
+- generates a 16-character `client_id` and binds the slot to it;
+- reads the browser account email (via `chrome.identity.getProfileUserInfo`)
+  and sends it as the slot `comment`;
+- detects the browser from the user agent and sends it as `browser_name`.
+
+On every sync it:
+
+1. sends the full bookmark tree to `POST /sync`;
+2. adds and removes the bookmarks the server returns;
+3. confirms with `POST /sync/ack` (with `client_id`, `comment` and
+   `browser_name`).
+
+The slot then shows `Slot N`, the browser name, the comment, and the last
+sync time in the web UI.
+
+### Popup actions
+
+- **Sync now** — runs a sync immediately.
+- **Force sync** — sends the tree with `force: true`, skipping the
+  mass-delete protection. Use it only when a large deletion is intended
+  (see `409 mass_delete_blocked` in Troubleshooting).
 
 ### Compatibility
 
-| Item | Value |
+The extension and the server must use the same protocol version. If you
+update the server and syncs start failing, update the extension from its
+repository as well.
+
+---
+
+## 13. Backup and restore
+
+There are three ways to back up the server: from the web UI, with cron, or
+by copying the file manually.
+
+### Backups from the web UI (Maintenance)
+
+| Button | What it does |
 |---|---|
-| API version | `v1` |
-| Browsers | `<Chrome / Edge / Brave / Firefox: whichever the extension actually supports>` |
-| Authentication | JWT (HS256), token bound to the device |
+| **Backup JSON** | Downloads `bookmarks-backup.json`: merged tree, slot snapshots, slot info (comment, `client_id`, browser name) and version history. Does **not** contain the password or lock flags. |
+| **Backup SQLite** | Downloads `bookmarks-backup.db`, a consistent copy of the whole database. **Contains the password hash** and lock flags — keep the file private. |
+| **Restore Backup** | Accepts a `.json` or `.db` file. You must type `RESTORE` to confirm. |
+| **Vacuum DB** | Compacts the database file. |
+| **Clear History** (Versions panel) | Deletes all saved versions. The merged tree and slots stay. |
 
-> Bookmarks are not synced until the extension is signed in.
-> You can revoke a device in the web UI, under "Devices".
+Restoring a **JSON** backup replaces the merged tree, snapshots and history
+immediately; no restart is needed. Slots in the file are written over the
+existing ones; other slots, lock flags and the password stay as they are.
 
-## How Sync Works
+Restoring a **SQLite** backup replaces the database file. The previous
+database is saved as `bookmarks.db.bak` next to it, and **the service must
+be restarted afterwards**. The password and lock flags come from the
+restored file. The app does not remove `bookmarks.db-wal` / `-shm`, so for
+important restores prefer the manual procedure below.
 
-Every change is recorded as an operation (`create`, `update`, `delete`) in a change log. Each operation gets a monotonically increasing `seq_id`. Clients remember the last `seq_id` they have seen and ask only for what is newer.
+Both uploads are limited to 10 MB.
 
-### Push (client to server)
+### Weekly backup with cron
 
-1. The client sends a batch of local operations, each with a client-generated `operation_id`.
-2. The server keeps only the last operation per `entity_id` within the batch.
-3. For each operation the server compares it with the stored record:
-   - If `client.version > server.version`, the operation is applied without comparing time.
-   - Otherwise the newer `updated_at` wins, and the winner's version becomes `max(client_version, server_version) + 1`.
-   - A `create` for an entity that already exists is treated as an `update`.
-4. Accepted operations are appended to the change log. Losing operations go to `conflict_log` and are not part of the change log.
-5. The response lists accepted operations, conflicts, and the resulting `server_seq_id`.
+Create `/etc/cron.d/bookmarks-backup`:
 
-Repeating the same push is safe: the server remembers processed `operation_id` values for 24 hours and returns the original result.
-
-### Pull (server to client)
-
-The client requests operations with `seq_id > since`, in ascending order and in pages. It applies them in order and continues from the returned `next_seq`. Operations made by the client's own device are returned too; clients ignore this echo.
-
-### First connection of a new device
-
-A device with no history uses `GET /api/v1/sync/full` (cursor-based pagination) to download the current state, then continues with incremental pulls.
-
-### Deletes (tombstones)
-
-Deleting never removes a row immediately. The record is marked `deleted = true` and the deletion travels through the change log like any other operation. Deleting a folder soft-deletes everything inside it on the server, with a separate change log entry for each item. Old tombstones are purged by a background job.
-
-### Resync after a long absence
-
-If a device was offline so long that the data it needs has already been purged, `pull` returns `409 Conflict` with code `RESYNC_REQUIRED`. The client then performs a full sync.
-
-## Data Model
-
-| Table | Purpose |
-|---|---|
-| `users` | Accounts (email, password hash) |
-| `devices` | One row per connected browser; stores `last_synced_seq` and `last_seen_at` |
-| `refresh_tokens` | Hashed refresh tokens bound to a user and device, with expiry and a revoked flag |
-| `folders` | Folder tree (`parent_id`, `title`, `position`, `version`, `updated_at`, `deleted`) |
-| `bookmarks` | Bookmarks (`folder_id`, `url`, `title`, `position`, `version`, `updated_at`, `deleted`) |
-| `change_log` | Append-only operation journal with a global `seq_id` and a full JSON snapshot (`payload`) |
-| `conflict_log` | Operations that lost a conflict, kept only for debugging |
-
-Notes:
-
-- IDs of bookmarks and folders are UUIDs generated by the client.
-- `folder_id = NULL` means the root level.
-- `position` is a variable-length base62 string (fractional indexing) generated by the client; the server only sorts it lexicographically.
-- The server rejects cyclic folder parents with `400 CYCLIC_PARENT`.
-
-## API
-
-All endpoints live under `/api/v1` and, except registration and login, require `Authorization: Bearer <JWT>`. Errors use RFC 7807 Problem Details (`application/problem+json`):
-
-```json
-{
-  "type": "about:blank",
-  "title": "Cyclic parent reference",
-  "status": 400,
-  "code": "CYCLIC_PARENT",
-  "detail": "..."
-}
+```cron
+0 1 * * 0 root sqlite3 /opt/bookmark-sync/bookmarks.db ".backup /opt/bookmark-sync/bookmarks.weekly.bak"
 ```
 
-### Authentication
+A different file name is used on purpose: `bookmarks.db.bak` is overwritten
+by the web UI when a SQLite backup is restored.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/auth/register` | Create an account |
-| POST | `/auth/login` | Returns a temporary user-scoped token |
-| POST | `/auth/refresh` | Exchange a refresh token for a new access token |
-| POST | `/devices/register` | Exchange the user-scoped token for a device-scoped access and refresh token pair |
-
-The token is bound to a (user, device) pair, so one token cannot be used from another device.
-
-### Sync
-
-#### `POST /sync/push`
-
-```json
-{
-  "device_id": "uuid",
-  "operations": [
-    {
-      "operation_id": "uuid",
-      "entity_type": "bookmark",
-      "entity_id": "uuid",
-      "operation": "update",
-      "version": 3,
-      "updated_at": "2026-09-21T10:00:00Z",
-      "payload": {
-        "url": "https://example.com",
-        "title": "Example",
-        "folder_id": "uuid",
-        "position": "aV"
-      }
-    }
-  ]
-}
-```
-
-Response:
-
-```json
-{
-  "accepted": ["entity_id_1", "entity_id_2"],
-  "conflicts": [
-    { "entity_id": "uuid", "resolution": "server_wins", "server_version": 4 }
-  ],
-  "server_seq_id": 10245
-}
-```
-
-`server_seq_id` is the highest `seq_id` among the accepted operations. If nothing was accepted, the device's current `last_synced_seq` is returned unchanged.
-
-#### `GET /sync/pull?since=<seq_id>&limit=500`
-
-```json
-{
-  "operations": [
-    {
-      "seq_id": 10248,
-      "entity_type": "bookmark",
-      "entity_id": "uuid",
-      "operation": "update",
-      "version": 4,
-      "updated_at": "2026-09-21T10:05:00Z",
-      "payload": {}
-    }
-  ],
-  "next_seq": 10248,
-  "has_more": false
-}
-```
-
-Pass `since = next_seq` on the next request (no +1). The server returns operations with `seq_id` strictly greater than `since`.
-
-#### `GET /sync/full?cursor=<last_entity_id>&limit=1000`
-
-Returns the full current state page by page, plus `next_cursor` (`null` at the end) and `max_seq_id`, which is fixed on the first page and carried through all pages.
-
-### Rate limits
-
-| Endpoint | Limit |
-|---|---|
-| `/auth/login`, `/auth/register` | 10 requests/min per IP |
-| `/auth/refresh` | 30 requests/min per user |
-| `/sync/push` | 60 requests/min per device |
-| `/sync/pull` | 120 requests/min per device |
-
-## Web UI
-
-A small server-rendered interface (Ukrainian) for people, separate from the API:
-
-| Route | Description |
-|---|---|
-| `/` | Login, registration, dashboard |
-| `/bookmarks` | Read-only tree of your bookmarks |
-| `/devices` | List of connected devices |
-| `POST /devices/<id>/revoke` | Revoke a device (its tokens stop working) |
-
-Account deletion is soft, with a 30-day recovery window. After that, a background job permanently deletes all of the user's data.
-
-## Configuration
-
-Settings are read from environment variables:
-
-| Variable | Description | Default |
-|---|---|---|
-| `DATABASE_URL` | PostgreSQL connection string | required |
-| `JWT_SECRET` | Secret for signing JWTs (HS256) | required |
-| `SECRET_KEY` | Flask session secret for the web UI | required |
-| `FLASK_ENV` | `development` or `production` | `production` |
-| `TOMBSTONE_TTL_DAYS` | How long tombstones are kept before purging | `30` |
-
-Remember to set the server address (`https://<your-domain>/api/v1`) in the settings of the
-[bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext) extension.
-
-## Installation and Running
-
-The server runs as a regular service. Docker packaging comes last, after full testing (see [Docker](#docker)).
-
-### Requirements
-
-- Python 3.11+
-- PostgreSQL 14+
-
-### Steps
+Set the correct permissions:
 
 ```bash
-git clone <this-repository-url>
-cd <repository-directory>
-
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-
-export DATABASE_URL="postgresql://user:password@localhost:5432/bookmarks"
-export JWT_SECRET="change-me"
-export SECRET_KEY="change-me-too"
-
-# Apply database migrations (run this as a separate step before starting the server)
-flask db upgrade
-
-# Development
-flask run
-
-# Production
-gunicorn "app:create_app()" --bind 0.0.0.0:8000 --workers 4
+sudo chown root:root /etc/cron.d/bookmarks-backup
+sudo chmod 644 /etc/cron.d/bookmarks-backup
 ```
 
-Put a reverse proxy (nginx, Caddy) with HTTPS in front of gunicorn. The extension only works over HTTPS.
-
-### Running as a systemd service
-
-Run the web server and the scheduler as two separate units, for example `bookmarks-web.service` (gunicorn) and `bookmarks-scheduler.service` (`python -m app.scheduler`). Both need the same environment variables.
-
-## Background Jobs
-
-The scheduler runs as its own process, never inside the web workers, otherwise every gunicorn worker would run each job. It performs:
-
-- Purging soft-deleted records older than `TOMBSTONE_TTL_DAYS`, together with their old change log entries
-- Skipping change log entries that an active device still needs (a device counts as active if `last_seen_at` is within 90 days)
-- Permanently deleting accounts after the 30-day recovery window
-- Removing expired idempotency keys
-
-## Security
-
-- Passwords are hashed with bcrypt or argon2
-- Short-lived access tokens (15 to 30 minutes), refresh tokens stored only as hashes and revocable per device
-- HTTPS only
-- Rate limiting on authentication and sync endpoints
-- URL validation on bookmarks (schemes such as `javascript:` are rejected)
-- CSRF protection on web UI forms
-- Bootstrap is served from `static/`, with no third-party CDN dependencies at runtime
-
-## Testing
+Verify the backup is valid:
 
 ```bash
-pytest
+sqlite3 /opt/bookmark-sync/bookmarks.weekly.bak "PRAGMA integrity_check;"
 ```
 
-Tests need a real PostgreSQL instance, because SQLite does not emulate `JSONB`, `bigserial`, or concurrent `seq_id` allocation well. Start a test database with testcontainers or a separate `docker-compose.test.yml`; set `DATABASE_URL` for the test run accordingly.
+Expected output: `ok`.
 
-The conflict resolution logic must be covered completely: create, update and delete, each against a newer and an older version.
+### Manual backup
 
-## Docker
+Stop the service briefly and copy the file:
 
-Docker packaging is the final step, done after the service works locally and the full test suite passes. The planned layout:
-
-- `web`: gunicorn serving the Flask app
-- `scheduler`: the background jobs process
-- `db`: PostgreSQL
-- `migrate`: a one-shot init container running `alembic upgrade head` before `web` starts, to avoid race conditions with several replicas
-
-## Project Structure
-
+```bash
+sudo systemctl stop bookmarks-sync
+sudo cp /opt/bookmark-sync/bookmarks.db /path/to/backup/bookmarks-$(date +%F).db
+sudo systemctl start bookmarks-sync
 ```
-app/
-├── models/      # SQLAlchemy models
-├── api/         # REST API (/api/v1)
-├── services/    # sync, conflict resolution, auth logic
-├── ui/          # Flask web UI (Jinja2 templates)
-└── scheduler.py # background jobs entry point
-migrations/      # Alembic migrations
-tests/
+
+Because the database uses WAL mode, also copy the `-wal` and `-shm` files if
+they exist, or use `sqlite3 bookmarks.db ".backup /path/to/backup.db"` while
+the service is running.
+
+### Restore
+
+```bash
+sudo systemctl stop bookmarks-sync
+sudo cp /opt/bookmark-sync/bookmarks.weekly.bak /opt/bookmark-sync/bookmarks.db
+sudo chown bookmarks:bookmarks /opt/bookmark-sync/bookmarks.db
+sudo rm -f /opt/bookmark-sync/bookmarks.db-wal /opt/bookmark-sync/bookmarks.db-shm
+sudo systemctl start bookmarks-sync
 ```
+
+Removing `-wal` and `-shm` is required. Otherwise SQLite will try to apply
+old transactions to the restored file and may corrupt it.
+
+### Starting over
+
+If the database is lost entirely, every browser still holds its own
+bookmarks. Start the service with a new database, set the password, and
+sync every client: the first sync of each slot adds all of its bookmarks,
+and the merged set is rebuilt.
+
+If the database still exists and you reset the merged tree (the **Reset**
+link on the *Merged* card), also **Reset every slot** before syncing again.
+Otherwise the slots' old snapshots make the server think the clients have not
+changed, and it tells them to remove all their bookmarks.
+
+---
+
+## 14. Updating the app
+
+```bash
+cd /opt/bookmark-sync
+sudo -u bookmarks git pull          # if using git
+sudo -u bookmarks ./venv/bin/pip install -r requirements.txt
+sudo systemctl restart bookmarks-sync
+```
+
+If `requirements.txt` changed, the second command picks it up. Otherwise it
+is a no-op.
+
+The app creates missing tables on start, but it does not migrate existing
+ones. If you upgrade a database created before slot locking was added (the
+`slots` table has no `is_locked` column), the web UI and `/status` will fail
+with `500`. Add the column once:
+
+```bash
+sudo systemctl stop bookmarks-sync
+sudo -u bookmarks sqlite3 /opt/bookmark-sync/bookmarks.db \
+	"ALTER TABLE slots ADD COLUMN is_locked INTEGER DEFAULT 0;"
+sudo systemctl start bookmarks-sync
+```
+
+Check with `sqlite3 bookmarks.db ".schema slots"` first; skip this if
+`is_locked` is already there.
+
+---
+
+## 15. Troubleshooting
+
+**Service fails to start.**
+
+```bash
+journalctl -u bookmarks-sync -n 50 --no-pager
+```
+
+**Port 8122 is not reachable from outside.** That is intentional. Only
+nginx should be exposed. Check that nginx is running and the proxy config
+is correct.
+
+**`401 Unauthorized` after changing the password.** The extension still uses
+the old password. Update it in the extension popup.
+
+**`403 password_change_required`.** The initial `admin` password was never
+changed. Open the web UI and complete the password change.
+
+**`413 payload_too_large`.** The request is over 10 MB. Nginx may answer
+with its own HTML page instead of JSON. For very large bookmark sets raise
+`client_max_body_size` in nginx **and** `MAX_CONTENT_LENGTH` in `app.py`.
+Backups over 10 MB must be restored manually (section 13).
+
+**`423 slot_locked`.** The slot was locked in the web UI. Click **Unlock**
+on the slot.
+
+**`429 Too many attempts`.** Too many failed password attempts from your IP.
+Wait 5 minutes or restart the service (rate limit state is in memory).
+
+**`409 mass_delete_blocked`.** The server refused to apply a large deletion:
+either the client sent a tree with no bookmarks while the slot had some, or
+it removed more than 50 bookmarks and more than 30% of the slot. This usually
+means the browser profile was reset or bookmarks were cleared locally. If the
+deletion is intended, click **Force sync** in the extension popup.
+
+**`409 slot_in_use`.** Another client is already bound to this slot. Open
+the web UI, find the slot card, and click **Unbind**. Then
+**Save** and **Sync now** in the extension.
+
+**`409 sync_id_mismatch`.** The acknowledgement does not match the last
+sync of that slot (for example, a rollback cleared pending syncs). The
+extension recovers on the next sync.
+
+**A client lost all its bookmarks after the merged tree was reset.** The
+slot snapshots were not reset together with the merged tree (section 13,
+*Starting over*). Restore a backup or a version, or re-add the bookmarks
+from another browser and sync.
+
+**Slot comment is empty in the web UI.** The browser is not signed in, or
+the account is an on-premises account that does not expose an email. This
+does not affect syncing.
+
+**Browser name shows Chrome instead of Chromium.** Chromium cannot be
+distinguished from Chrome by user agent. Chromium is treated as Chrome.
+
+**The web UI reports "Database imported. Please restart".** A SQLite
+backup was restored. Run `sudo systemctl restart bookmarks-sync`.
 
 ## License
 
-`<license>`
+Copyright © 2boom, 2026.
