@@ -106,6 +106,52 @@ sudo mkdir -p /opt/bookmark-sync
 sudo chown bookmarks:bookmarks /opt/bookmark-sync
 ```
 
+## Browser Extension
+
+The client side of this project is the
+[bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext) browser extension.
+It watches for bookmark changes in the browser, sends them to the server, and
+applies changes made on your other devices.
+
+```
+[Extension A] ─┐
+[Extension B] ─┼── HTTPS / REST (/api/v1) ──► [Server] ──► [Database]
+[Extension C] ─┘
+```
+
+### How it works
+
+1. The extension logs in (`POST /api/v1/auth/login`) and registers the device
+   (`POST /api/v1/devices/register`) to get a device-bound token.
+2. Local bookmark changes are queued and sent in batches
+   (`POST /api/v1/sync/push`).
+3. Changes from other devices are fetched with
+   `GET /api/v1/sync/pull?since=<seq_id>`.
+4. A newly connected device first downloads the full state
+   (`GET /api/v1/sync/full`).
+5. Conflicts are resolved by the server (the newer `updated_at` wins). After a
+   push that reports conflicts, the extension runs a pull to pick up the winning version.
+
+### Connecting the extension
+
+1. Start the server and make sure it is reachable over HTTPS.
+2. Install the extension: `<link or install instructions from the extension repository>`.
+3. In the extension settings, set the server address: `https://<your-domain>/api/v1`.
+4. Sign in with an account created in the server's web UI and give the device a name.
+5. Click "Sync now". The first device uploads all its bookmarks to the server;
+   every later device receives them through a full sync.
+
+### Compatibility
+
+| Item | Value |
+|---|---|
+| API version | `v1` |
+| Browsers | `<Chrome / Edge / Brave / Firefox: whichever the extension actually supports>` |
+| Authentication | JWT (HS256), token bound to the device |
+
+> Bookmarks are not synced until the extension is signed in.
+> You can revoke a device in the server web UI, under "Devices".
+
 ---
 
 ## 3. Copy the project
