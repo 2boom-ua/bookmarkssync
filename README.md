@@ -1,8 +1,8 @@
+# Bookmarks Sync
+
 <div align="center">  
     <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="436" height="381">
 </div>
-
-# Bookmarks Sync
 
 Self-hosted server that merges bookmarks from multiple browser profiles
 ("slots") into one canonical set and keeps every client in sync. Includes a
