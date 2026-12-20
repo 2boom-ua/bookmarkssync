@@ -1,0 +1,20 @@
+services:
+  bookmarks:
+    build: .
+    container_name: bookmarks-sync
+    ports:
+      - "8122:8122"
+    environment:
+      - BM_DB_PATH=/data/bookmarks.db
+    volumes:
+      - bookmarks_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8122/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  bookmarks_data:
