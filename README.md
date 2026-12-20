@@ -11,7 +11,7 @@ slot management, plus a browser extension for Chromium-based browsers
 (Manifest V3).
 
 <div align="center">  
-    <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/sreenshot.png?raw=true" alt="" width="624" height="544">
+    <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/screenshot.png?raw=true" alt="" width="624" height="544">
 </div>
 
 The browser extension is in a separate repository:
