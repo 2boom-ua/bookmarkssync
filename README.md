@@ -1,5 +1,5 @@
 <div align="center">  
-    <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="436" height="381">
+    <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/icons/icon128.png?raw=true" alt="" width="128" height="128">
 </div>
 
 # Bookmarks Sync
@@ -297,8 +297,12 @@ Requires Docker with the Compose plugin.
 
 ### Files
 
-Put these files next to `app.py`. The `static/` directory is the same as in
-the project layout above.
+The prebuilt image is published in GitHub Container Registry:
+`ghcr.io/2boom-ua/bookmark-sync-bookmarks`. In this case only
+`docker-compose.yml` is needed; the project files are not required.
+
+To build the image yourself instead, put these files next to `app.py` (the
+`static/` directory is the same as in the project layout above):
 
 ```
 Dockerfile
@@ -307,13 +311,18 @@ docker-compose.yml
 requirements.txt
 ```
 
-### Build and run
+and in `docker-compose.yml` replace the `image:` line with `build: .`.
+
+### Run
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 curl -s http://127.0.0.1:8122/health
 # {"status":"ok"}
 ```
+
+The image is pulled automatically on the first start. If you build it
+yourself, use `docker compose up -d --build`.
 
 The container runs gunicorn with **one worker** and four threads, for the
 same reason as in section 5. Do not raise `--workers` in the `Dockerfile`.
@@ -367,6 +376,15 @@ docker compose restart
 ```
 
 ### Updating
+
+Prebuilt image:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Image built from source:
 
 ```bash
 git pull          # if using git
