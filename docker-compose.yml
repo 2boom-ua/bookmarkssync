@@ -1,6 +1,8 @@
 services:
   bookmarks:
-    build: .
+    # CHECK: verify image name and tag exist in ghcr.io
+    image: ghcr.io/2boom-ua/bookmark-sync-bookmarks:latest
+    # build: .
     container_name: bookmarks-sync
     ports:
       - "8122:8122"
