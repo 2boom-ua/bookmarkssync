@@ -1,9 +1,5 @@
 # Bookmarks Sync
 
-<div align="center">  
-    <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="436" height="381">
-</div>
-
 Self-hosted server that merges bookmarks from multiple browser profiles
 ("slots") into one canonical set and keeps every client in sync. Includes a
 web UI for status, browsing, search, version history, rollback, backups and
@@ -13,6 +9,12 @@ slot management, plus a browser extension for Chromium-based browsers
 The browser extension is in a separate repository:
 [2boom-ua/bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext)
 (see section 13). The HTTP API is described in [api.md](api.md).
+
+
+<div align="center">  
+    <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="436" height="381">
+</div>
+
 
 ### Web UI at a glance
 
