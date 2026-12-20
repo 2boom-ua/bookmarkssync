@@ -10,7 +10,7 @@ The browser extension is in a separate repository:
 [2boom-ua/bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext)
 (see section 13). The HTTP API is described in [api.md](api.md).
 
-
+<br>
 <div align="center">  
     <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="436" height="381">
 </div>
