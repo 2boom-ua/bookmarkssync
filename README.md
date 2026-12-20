@@ -633,6 +633,96 @@ distinguished from Chrome by user agent. Chromium is treated as Chrome.
 **The web UI reports "Database imported. Please restart".** A SQLite
 backup was restored. Run `sudo systemctl restart bookmarks-sync`.
 
+---
+
+## 16. Docker
+
+An alternative to sections 1–6: the app runs in a container instead of a
+`venv` and systemd. The nginx and HTTPS steps (sections 7 and 8) stay the
+same, with `proxy_pass http://127.0.0.1:8122;`.
+
+Requires Docker with the Compose plugin.
+
+### Files
+
+Put these files next to `app.py`. The `static/` directory is the same as in
+the project layout above.
+
+```
+Dockerfile
+docker-compose.yml
+.dockerignore
+requirements.txt
+```
+
+### Build and run
+
+```bash
+docker compose up -d --build
+curl -s http://127.0.0.1:8122/health
+# {"status":"ok"}
+```
+
+The container runs gunicorn with **one worker** and four threads, for the
+same reason as in section 5. Do not raise `--workers` in the `Dockerfile`.
+
+Logs:
+
+```bash
+docker compose logs -f
+```
+
+### Port exposure
+
+`docker-compose.yml` publishes `8122:8122`, which means all interfaces. If
+the server is behind nginx, bind it to loopback only, so the rate limiter
+cannot be bypassed with a spoofed `X-Forwarded-For` (see section 7):
+
+```yaml
+    ports:
+      - "127.0.0.1:8122:8122"
+```
+
+### Data
+
+The database is stored in the named volume `bookmarks_data`, mounted at
+`/data`. The path is set with `BM_DB_PATH=/data/bookmarks.db`. The volume
+survives `docker compose down` and image rebuilds. It is removed only by
+`docker compose down -v`.
+
+The image does not contain the `sqlite3` command-line tool, so use the web
+UI backups (section 13) or Python:
+
+```bash
+docker compose exec bookmarks python -c "import sqlite3; s = sqlite3.connect('/data/bookmarks.db'); d = sqlite3.connect('/data/bookmarks.weekly.bak'); s.backup(d); d.close(); s.close()"
+docker compose cp bookmarks:/data/bookmarks.weekly.bak ./bookmarks.weekly.bak
+```
+
+### Forgot the password
+
+```bash
+docker compose exec bookmarks python app.py --reset-password
+```
+
+No restart is needed, same as in section 10.
+
+### After restoring a SQLite backup
+
+When the web UI reports "Database imported. Please restart":
+
+```bash
+docker compose restart
+```
+
+### Updating
+
+```bash
+git pull          # if using git
+docker compose up -d --build
+```
+
+The database in the volume is kept.
+
 ## License
 
 Copyright © 2boom, 2026.
