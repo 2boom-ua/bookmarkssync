@@ -1,5 +1,5 @@
 <div align="center">  
-    <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="624" height="544">
+    <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="436" height="381">
 </div>
 
 # Bookmarks Sync
