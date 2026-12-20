@@ -2,3 +2,4 @@
 .gitattributes export-ignore
 icons/logo.png export-ignore
 README.md export-ignore
+screenshot.png export-ignore
