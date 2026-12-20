@@ -1,5 +1,5 @@
 <div align="center">  
-    <img src="https://github.com/2boom-ua/bookmarkssync/blob/main/screenshot.png?raw=true" alt="" width="436" height="381">
+    <img src="https://github.com/2boom-ua/bookmarkssync-ext/blob/main/icons/icon128.png?raw=true" alt="" width="128" height="128">
 </div>
 
 # Bookmarks Sync
@@ -12,7 +12,7 @@ slot management, plus a browser extension for Chromium-based browsers
 
 The browser extension is in a separate repository:
 [2boom-ua/bookmarkssync-ext](https://github.com/2boom-ua/bookmarkssync-ext)
-(see section 12). The HTTP API is described in [api.md](api.md).
+(see section 13). The HTTP API is described in [api.md](api.md).
 
 ### Web UI at a glance
 
@@ -35,6 +35,16 @@ The browser extension is in a separate repository:
 ---
 
 ## Requirements
+
+There are two ways to install the server:
+
+- **A. systemd + nginx** — sections 1–6, with nginx and HTTPS in sections 7 and 8.
+- **B. Docker** — section 9.
+
+Sections 7 and 8 apply to both ways. The commands in sections 11, 14, 15 and 16
+are written for way A; for Docker see the matching subsections of section 9.
+
+The list below is for way A. Way B needs only Docker with the Compose plugin.
 
 - Debian 12 or newer (or any distro with Python 3.11+).
 - Python 3.11 or newer.
@@ -85,7 +95,7 @@ sudo apt install -y python3 python3-venv python3-pip nginx sqlite3
 ```
 
 `sqlite3` is only needed for the cron backup and for manual database
-checks in sections 13 and 14.
+checks in sections 14 and 15.
 
 If you plan to use HTTPS with Let's Encrypt:
 
@@ -258,7 +268,7 @@ to `127.0.0.1` and reachable only through nginx.
 
 `client_max_body_size 10m` matches the application limit. It also limits
 uploads in the web UI (*Restore Backup*): backups larger than 10 MB cannot
-be restored from the UI and must be restored manually (section 13).
+be restored from the UI and must be restored manually (section 14).
 
 ---
 
@@ -277,7 +287,97 @@ instead. Let's Encrypt requires a publicly reachable domain.
 
 ---
 
-## 9. First login
+## 9. Docker
+
+An alternative to sections 1–6: the app runs in a container instead of a
+`venv` and systemd. The nginx and HTTPS steps (sections 7 and 8) above apply
+to this method too, with `proxy_pass http://127.0.0.1:8122;`.
+
+Requires Docker with the Compose plugin.
+
+### Files
+
+Put these files next to `app.py`. The `static/` directory is the same as in
+the project layout above.
+
+```
+Dockerfile
+docker-compose.yml
+.dockerignore
+requirements.txt
+```
+
+### Build and run
+
+```bash
+docker compose up -d --build
+curl -s http://127.0.0.1:8122/health
+# {"status":"ok"}
+```
+
+The container runs gunicorn with **one worker** and four threads, for the
+same reason as in section 5. Do not raise `--workers` in the `Dockerfile`.
+
+Logs:
+
+```bash
+docker compose logs -f
+```
+
+### Port exposure
+
+`docker-compose.yml` publishes `8122:8122`, which means all interfaces. If
+the server is behind nginx, bind it to loopback only, so the rate limiter
+cannot be bypassed with a spoofed `X-Forwarded-For` (see section 7):
+
+```yaml
+    ports:
+      - "127.0.0.1:8122:8122"
+```
+
+### Data
+
+The database is stored in the named volume `bookmarks_data`, mounted at
+`/data`. The path is set with `BM_DB_PATH=/data/bookmarks.db`. The volume
+survives `docker compose down` and image rebuilds. It is removed only by
+`docker compose down -v`.
+
+The image does not contain the `sqlite3` command-line tool, so use the web
+UI backups (section 14) or Python:
+
+```bash
+docker compose exec bookmarks python -c "import sqlite3; s = sqlite3.connect('/data/bookmarks.db'); d = sqlite3.connect('/data/bookmarks.weekly.bak'); s.backup(d); d.close(); s.close()"
+docker compose cp bookmarks:/data/bookmarks.weekly.bak ./bookmarks.weekly.bak
+```
+
+### Forgot the password
+
+```bash
+docker compose exec bookmarks python app.py --reset-password
+```
+
+No restart is needed, same as in section 11.
+
+### After restoring a SQLite backup
+
+When the web UI reports "Database imported. Please restart":
+
+```bash
+docker compose restart
+```
+
+### Updating
+
+```bash
+git pull          # if using git
+docker compose up -d --build
+```
+
+The database in the volume is kept.
+
+---
+
+## 10. First login
 
 Open `https://bookmarks.example.com/` in a browser.
 
@@ -296,7 +396,7 @@ page header.
 
 ---
 
-## 10. Forgot the password
+## 11. Forgot the password
 
 If you lose the password, reset it locally:
 
@@ -312,7 +412,7 @@ hash from the database on every request.
 
 ---
 
-## 11. Slots
+## 12. Slots
 
 A **slot** is a server-side channel for one browser profile. The server has
 eight slots, `slot1` … `slot8`; the web UI shows them as **Slot 1** …
@@ -390,7 +490,7 @@ must be unbound first.
 
 ---
 
-## 12. Browser extension
+## 13. Browser extension
 
 The server is used together with the
 [**bookmarkssync-ext**](https://github.com/2boom-ua/bookmarkssync-ext)
@@ -452,7 +552,7 @@ repository as well.
 
 ---
 
-## 13. Backup and restore
+## 14. Backup and restore
 
 There are three ways to back up the server: from the web UI, with cron, or
 by copying the file manually.
@@ -546,7 +646,7 @@ changed, and it tells them to remove all their bookmarks.
 
 ---
 
-## 14. Updating the app
+## 15. Updating the app
 
 ```bash
 cd /opt/bookmark-sync
@@ -575,7 +675,7 @@ Check with `sqlite3 bookmarks.db ".schema slots"` first; skip this if
 
 ---
 
-## 15. Troubleshooting
+## 16. Troubleshooting
 
 **Service fails to start.**
 
@@ -596,7 +696,7 @@ changed. Open the web UI and complete the password change.
 **`413 payload_too_large`.** The request is over 10 MB. Nginx may answer
 with its own HTML page instead of JSON. For very large bookmark sets raise
 `client_max_body_size` in nginx **and** `MAX_CONTENT_LENGTH` in `app.py`.
-Backups over 10 MB must be restored manually (section 13).
+Backups over 10 MB must be restored manually (section 14).
 
 **`423 slot_locked`.** The slot was locked in the web UI. Click **Unlock**
 on the slot.
@@ -619,7 +719,7 @@ sync of that slot (for example, a rollback cleared pending syncs). The
 extension recovers on the next sync.
 
 **A client lost all its bookmarks after the merged tree was reset.** The
-slot snapshots were not reset together with the merged tree (section 13,
+slot snapshots were not reset together with the merged tree (section 14,
 *Starting over*). Restore a backup or a version, or re-add the bookmarks
 from another browser and sync.
 
@@ -632,96 +732,6 @@ distinguished from Chrome by user agent. Chromium is treated as Chrome.
 
 **The web UI reports "Database imported. Please restart".** A SQLite
 backup was restored. Run `sudo systemctl restart bookmarks-sync`.
-
----
-
-## 16. Docker
-
-An alternative to sections 1–6: the app runs in a container instead of a
-`venv` and systemd. The nginx and HTTPS steps (sections 7 and 8) stay the
-same, with `proxy_pass http://127.0.0.1:8122;`.
-
-Requires Docker with the Compose plugin.
-
-### Files
-
-Put these files next to `app.py`. The `static/` directory is the same as in
-the project layout above.
-
-```
-Dockerfile
-docker-compose.yml
-.dockerignore
-requirements.txt
-```
-
-### Build and run
-
-```bash
-docker compose up -d --build
-curl -s http://127.0.0.1:8122/health
-# {"status":"ok"}
-```
-
-The container runs gunicorn with **one worker** and four threads, for the
-same reason as in section 5. Do not raise `--workers` in the `Dockerfile`.
-
-Logs:
-
-```bash
-docker compose logs -f
-```
-
-### Port exposure
-
-`docker-compose.yml` publishes `8122:8122`, which means all interfaces. If
-the server is behind nginx, bind it to loopback only, so the rate limiter
-cannot be bypassed with a spoofed `X-Forwarded-For` (see section 7):
-
-```yaml
-    ports:
-      - "127.0.0.1:8122:8122"
-```
-
-### Data
-
-The database is stored in the named volume `bookmarks_data`, mounted at
-`/data`. The path is set with `BM_DB_PATH=/data/bookmarks.db`. The volume
-survives `docker compose down` and image rebuilds. It is removed only by
-`docker compose down -v`.
-
-The image does not contain the `sqlite3` command-line tool, so use the web
-UI backups (section 13) or Python:
-
-```bash
-docker compose exec bookmarks python -c "import sqlite3; s = sqlite3.connect('/data/bookmarks.db'); d = sqlite3.connect('/data/bookmarks.weekly.bak'); s.backup(d); d.close(); s.close()"
-docker compose cp bookmarks:/data/bookmarks.weekly.bak ./bookmarks.weekly.bak
-```
-
-### Forgot the password
-
-```bash
-docker compose exec bookmarks python app.py --reset-password
-```
-
-No restart is needed, same as in section 10.
-
-### After restoring a SQLite backup
-
-When the web UI reports "Database imported. Please restart":
-
-```bash
-docker compose restart
-```
-
-### Updating
-
-```bash
-git pull          # if using git
-docker compose up -d --build
-```
-
-The database in the volume is kept.
 
 ## License
 
